@@ -58,6 +58,23 @@ export interface DownloadOptions {
   title?: string;
 }
 
+export type MarkerDensity = 'every' | 'every2' | 'downbeats';
+
+/** Options for the Tools jobs (stems, AE markers, Edit Pack). */
+export interface ToolOptions {
+  url: string;
+  dest: string;
+  /** null = whole video */
+  range: { start: number; end: number } | null;
+  title?: string;
+  density: MarkerDensity;
+  sceneCuts: boolean;
+  /** Edit Pack video */
+  video: { quality: VideoQuality; format: VideoFormat };
+  /** Edit Pack WAV at −14 LUFS */
+  normalize: boolean;
+}
+
 export type LibraryFilter = 'all' | 'video' | 'audio' | 'clips' | 'packs';
 export type LibraryKind = 'video' | 'audio' | 'clip' | 'pack' | 'stems' | 'markers' | 'upscale';
 
@@ -114,7 +131,10 @@ export type HostRequest =
   | { type: 'waveform'; url: string }
   | { type: 'library_query'; q: string; filter: LibraryFilter; offset: number }
   | { type: 'library_delete'; itemId: number }
-  | { type: 'analyze'; url: string };
+  | { type: 'analyze'; url: string }
+  | ({ type: 'stems' } & ToolOptions)
+  | ({ type: 'markers' } & ToolOptions)
+  | ({ type: 'edit_pack' } & ToolOptions);
 
 export type HostRequestType = HostRequest['type'];
 
@@ -134,6 +154,12 @@ export interface Capabilities {
   analysis?: boolean;
   /** pedalboard installed (reverb) */
   reverb?: boolean;
+  /** demucs + htdemucs weights installed */
+  stems?: boolean;
+  /** beat_this + checkpoint installed (else downbeats are guessed) */
+  downbeats?: boolean;
+  /** PySceneDetect + OpenCV installed */
+  scenes?: boolean;
   executable: string;
 }
 
@@ -189,10 +215,13 @@ export interface ResultDataMap {
   library_query: { items: LibraryItem[]; total: number; offset: number };
   library_delete: Record<string, never>;
   analyze: AnalysisData;
+  stems: { jobId: string; recents: string[] };
+  markers: { jobId: string; recents: string[] };
+  edit_pack: { jobId: string; recents: string[] };
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted';
-export type JobKind = 'download' | 'update_ytdlp';
+export type JobKind = 'download' | 'update_ytdlp' | 'stems' | 'markers' | 'edit_pack';
 
 export interface ErrorInfo {
   message: string;

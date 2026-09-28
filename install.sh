@@ -84,6 +84,7 @@ done < <(find "$VENV/lib" \( -name '*.so' -o -name '*.dylib' \) -print0)
 (( ${#non_arm} == 0 )) || fail "not arm64: ${non_arm[*]}"
 ok "all native libraries in the venv are arm64"
 ok "audio tools: librosa $("$VENV/bin/python" -c 'import librosa; print(librosa.__version__)'), pedalboard $("$VENV/bin/python" -c 'import pedalboard; print(pedalboard.__version__)')"
+ok "editor tools: demucs $("$VENV/bin/python" -c 'import demucs; print(demucs.__version__)'), torch $("$VENV/bin/python" -c 'import torch; print(torch.__version__, "mps" if torch.backends.mps.is_available() else "cpu")')"
 
 step "Companion code ($MODE)"
 HOST_DIR="$GRABBR_HOME/host"
@@ -98,6 +99,12 @@ else
   ok "copied to $HOST_DIR"
 fi
 chmod +x "$HOST_DIR/grabbr-host.sh"
+
+step "Models for Tools (stems + downbeats, downloaded once)"
+mkdir -p "$GRABBR_HOME/models"
+"$VENV/bin/python" "$HOST_DIR/prefetch_models.py" | sed 's/^/  /' \
+  || warn "Some models didn't download. Stems/downbeats stay unavailable until install.sh runs again."
+ok "models in $GRABBR_HOME/models (the companion runs them offline)"
 
 step "Extension key (pins the extension ID)"
 KEY="$GRABBR_HOME/keys/extension.pem"

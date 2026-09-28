@@ -68,3 +68,14 @@ def test_bpm_from_beats_ignores_a_dropped_beat():
     beats = np.delete(beats, 10)  # one missed beat = one double-length interval
     assert bpm_from_beats(beats) == pytest.approx(120, abs=0.01)
     assert bpm_from_beats(np.array([0.0, 0.5])) is None
+
+
+def test_beat_cleanup_merges_double_detections():
+    from analysis.beats import clean, merge_close
+
+    assert merge_close([0.58, 0.66, 1.10, 1.18, 1.70], 0.18) == [0.62, 1.14, 1.7]
+    beats = [0.12, 0.58, 0.66, 1.1, 1.18, 1.7, 2.24, 2.76, 3.22, 3.3, 3.74, 3.82]
+    b, d = clean(beats, [1.7, 3.74, 3.82])
+    gaps = [round(y - x, 2) for x, y in zip(b, b[1:])]
+    assert all(0.4 < g < 0.6 for g in gaps), gaps
+    assert d == [1.7, 3.78]

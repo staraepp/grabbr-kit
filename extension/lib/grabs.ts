@@ -2,7 +2,7 @@
 import { audioShortLabel } from './audio';
 import { clipLength, rangeForExport, type ClipMarks } from './clip';
 import type { PillInfo } from './player';
-import type { DownloadOptions } from './protocol';
+import type { DownloadOptions, ToolOptions } from './protocol';
 import { describeGrab, type GrabPrefs, type LastGrab } from './settings';
 
 export type QuickKind = 'last' | 'video' | 'audio' | 'clip';
@@ -45,6 +45,38 @@ export function buildQuickRequest(
   }
 }
 
+/** The range the Tools work on: the clip when In/Out are set and the source is "clip", else the whole video. */
+export function toolRange(prefs: GrabPrefs, marks: ClipMarks, fps = 0, duration: number | null = null): { start: number; end: number } | null {
+  return prefs.tools.source === 'clip' ? rangeForExport(marks, fps, duration) : null;
+}
+
+export function buildToolRequest(opts: {
+  url: string;
+  title?: string;
+  dest: string;
+  prefs: GrabPrefs;
+  marks: ClipMarks;
+  fps?: number;
+  duration?: number | null;
+}): ToolOptions {
+  const { prefs } = opts;
+  return {
+    url: opts.url,
+    dest: opts.dest,
+    title: opts.title,
+    range: toolRange(prefs, opts.marks, opts.fps ?? 0, opts.duration ?? null),
+    density: prefs.tools.density,
+    sceneCuts: prefs.tools.sceneCuts,
+    video: prefs.video,
+    normalize: prefs.audio.normalize,
+  };
+}
+
+export function packLabel(prefs: GrabPrefs, marks: ClipMarks): string {
+  const len = prefs.tools.source === 'clip' ? clipLength(marks) : null;
+  return len !== null ? `${len.toFixed(1)}s · 4 files` : 'whole · 4 files';
+}
+
 export function pillInfo(last: LastGrab | null, prefs: GrabPrefs, marks: ClipMarks): PillInfo {
   return {
     last: last ? describeGrab(last) : null,
@@ -52,6 +84,7 @@ export function pillInfo(last: LastGrab | null, prefs: GrabPrefs, marks: ClipMar
     audio: audioLabel(prefs),
     clip: marks,
     clipLength: clipLength(marks),
+    pack: packLabel(prefs, marks),
     canGrab: quickDest(last, prefs) !== null,
   };
 }

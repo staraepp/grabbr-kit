@@ -6,10 +6,11 @@ import { ClipMode } from '@/components/clip/ClipMode';
 import { CompanionMissing } from '@/components/CompanionMissing';
 import { PrimaryButton, QuietButton } from '@/components/controls';
 import { Header } from '@/components/Header';
-import { AudioIcon, ClipIcon, CloseIcon, DownloadIcon, ToolsIcon } from '@/components/icons';
+import { AudioIcon, ClipIcon, CloseIcon, DownloadIcon, PackIcon } from '@/components/icons';
 import { LibraryView } from '@/components/library/LibraryView';
 import { LiquidGlass } from '@/components/LiquidGlass';
 import { AudioMode } from '@/components/modes/AudioMode';
+import { ToolsMode, type ToolKind } from '@/components/modes/ToolsMode';
 import { VideoMode } from '@/components/modes/VideoMode';
 import { ModeTabs, panelId, tabId as tabElementId, type ModeTab } from '@/components/ModeTabs';
 import { NowPlayingCard } from '@/components/NowPlayingCard';
@@ -20,6 +21,7 @@ import { AUDIO_FORMAT_LABEL } from '@/lib/audio';
 import { RequestError, useBridge } from '@/lib/bridge';
 import { clipLength, EMPTY_MARKS, rangeForExport } from '@/lib/clip';
 import { cleanTabTitle, folderLabel, homeFromLogsDir } from '@/lib/format';
+import { buildToolRequest } from '@/lib/grabs';
 import { AUTO_ANALYSIS_MAX_SECONDS, useActiveTab, useAnalysis, usePlayhead, usePrefs, useProbe, useWaveform, type ActiveTab } from '@/lib/hooks';
 import { DEFAULT_AUDIO, isActive, type DownloadOptions, type ErrorInfo, type LibraryItem } from '@/lib/protocol';
 import { loadLastGrab, saveLastGrab } from '@/lib/settings';
@@ -54,6 +56,7 @@ export function App() {
   const [queueOpen, setQueueOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [toolBusy, setToolBusy] = useState<ToolKind | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
 
   const wave = useWaveform(bridge, url, hostReady && mode === 'clip');
@@ -146,6 +149,38 @@ export function App() {
       }
     });
 
+  const runTool = (kind: ToolKind) =>
+    run(async () => {
+      if (!url) return;
+      setToolBusy(kind);
+      try {
+        const dest = await resolveDest();
+        if (!dest) return;
+        const req = buildToolRequest({
+          url,
+          dest,
+          title: probeData?.title ?? cleanTabTitle(tab?.title ?? ''),
+          prefs,
+          marks,
+          fps: probeData?.fps ?? 30,
+          duration: probeData?.duration ?? null,
+        });
+        await bridge.request({ type: kind, ...req });
+        setQueueOpen(true);
+      } finally {
+        setToolBusy(null);
+      }
+    });
+
+  const saveLine = (
+    <p className="-mt-1 px-1 text-center text-[11.5px] text-ink-2">
+      Saves to {prefs.dest.kind === 'folder' ? folderLabel(prefs.dest.path, home) : 'a folder you pick'} ·{' '}
+      <button type="button" className="font-semibold text-blue-text" onClick={() => void chooseFolder()}>
+        Change
+      </button>
+    </p>
+  );
+
   const startReexport = (item: LibraryItem) => {
     const s = item.settings;
     setReexport(item);
@@ -228,8 +263,19 @@ export function App() {
                     />
                   ) : mode === 'clip' ? (
                     <Placeholder icon={<ClipIcon size={20} />} text="Open a YouTube or TikTok video to clip it." />
+                  ) : mode === 'tools' && url ? (
+                    <ToolsMode
+                      prefs={prefs}
+                      onPrefs={setPrefs}
+                      marks={marks}
+                      caps={caps}
+                      disabled={!hostReady}
+                      busy={toolBusy}
+                      onRun={(kind) => void runTool(kind)}
+                      saveLine={saveLine}
+                    />
                   ) : mode === 'tools' ? (
-                    <Placeholder icon={<ToolsIcon size={20} />} text="Edit Pack, stems, AE markers and upscaling arrive in Phases 4–5." />
+                    <Placeholder icon={<PackIcon size={20} />} text="Open a YouTube or TikTok video to use the tools." />
                   ) : (
                     <LiquidGlass variant="glass" radius={22} className="flex flex-col gap-4 p-4" as="section">
                       {mode === 'video' ? (
@@ -257,14 +303,7 @@ export function App() {
                     <PrimaryButton icon={grabIcon} keycap={mode === 'clip' ? undefined : '⌥⇧Y'} keycapLabel="Shortcut Option Shift Y" disabled={!canGrab} busy={busy} onClick={() => void grab()}>
                       {grabLabel}
                     </PrimaryButton>
-                    {mode === 'clip' ? (
-                      <p className="-mt-1 px-1 text-center text-[11.5px] text-ink-2">
-                        Saves to {prefs.dest.kind === 'folder' ? folderLabel(prefs.dest.path, home) : 'a folder you pick'} ·{' '}
-                        <button type="button" className="font-semibold text-blue-text" onClick={() => void chooseFolder()}>
-                          Change
-                        </button>
-                      </p>
-                    ) : null}
+                    {mode === 'clip' ? saveLine : null}
                   </>
                 )}
                 {error && (

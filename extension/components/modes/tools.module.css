@@ -1,0 +1,83 @@
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(36, 88, 230, 0.1);
+  color: var(--blue-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.tileWarm {
+  background: linear-gradient(180deg, #ffa262, #ff7a2a);
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 4px 10px rgba(255, 122, 42, 0.28);
+}
+
+.packItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(14, 27, 51, 0.06);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.packItem svg {
+  color: var(--blue-text);
+}
+
+.packButton {
+  position: relative;
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #3f74ff 0%, #2458e6 55%, #1d49cf 100%);
+  color: #fff;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 10px 22px rgba(36, 88, 230, 0.3);
+}
+
+.packButton::before {
+  content: '';
+  position: absolute;
+  inset: 1px 1px 50% 1px;
+  border-radius: 15px 15px 40% 40% / 15px 15px 12px 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.packButton:disabled {
+  cursor: not-allowed;
+  background: linear-gradient(180deg, #a9bbe9, #93a8df);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.packButton:focus-visible {
+  box-shadow:
+    var(--focus),
+    0 10px 22px rgba(36, 88, 230, 0.3);
+}
+
+.divider {
+  height: 1px;
+  background: rgba(14, 27, 51, 0.07);
+}

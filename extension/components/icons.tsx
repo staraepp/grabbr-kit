@@ -187,3 +187,37 @@ export const BrandMark = ({ size = 28 }: { size?: number }) => (
     </g>
   </svg>
 );
+
+export const PackIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="7" width="16" height="12" rx="2.5" />
+    <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7" />
+    <path d="M4 12h16" />
+  </Icon>
+);
+
+/** One wave splitting into two lanes. */
+export const StemsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 12h3l1.5-3 2 6 1.5-3H13" />
+    <path d="M13 12c2 0 2.5-4.5 5-4.5h3" />
+    <path d="M13 12c2 0 2.5 4.5 5 4.5h3" />
+  </Icon>
+);
+
+/** Timeline with marker flags. */
+export const MarkersIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3.5 19h17" />
+    <path d="M7 19V6l4 2.2L7 10.4" />
+    <path d="M15 19v-9l4 2.2-4 2.2" />
+  </Icon>
+);
+
+export const UpscaleIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="10.5" width="9" height="9" rx="2" />
+    <path d="M14 4h6v6" />
+    <path d="m20 4-7 7" />
+  </Icon>
+);

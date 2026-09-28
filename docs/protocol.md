@@ -31,6 +31,9 @@ Every request has a string `id`. The reply is a `result` frame that echoes that 
 | `waveform` | `url` | `{duration, peaks[1600] (0..255)}`. Downloads the smallest audio once into `~/.grabbr/cache/<platform>-<id>/` and caches the peaks. |
 | `library_query` | `q, filter (all, video, audio, clips or packs), offset` | `{items: LibraryItem[], total, offset}`. Pages of 40, newest first. `q` matches title, uploader and key, and a number also matches BPM ±2. Thumbnails are inlined (≤ 24 KB each). |
 | `library_delete` | `itemId` | `{}`. Forgets the row and never touches files. |
+| `stems` | `ToolOptions` | `{jobId, recents}`. demucs htdemucs `--two-stems=vocals` (MPS, then CPU if that fails) → `<name> (vocals).wav` + `<name> (instrumental).wav`, 48 kHz 24-bit, not normalized so they sum back to the original. |
+| `markers` | `ToolOptions` | `{jobId, recents}`. beat_this beats/downbeats on the best audio (range-cut), plus PySceneDetect cuts on a ≤480p proxy when `sceneCuts`. Writes `<name>.markers.jsx` + `.markers.json` into `dest` and the AE Inbox (see `docs/ae-inbox.md`). |
+| `edit_pack` | `ToolOptions` | `{jobId, recents}`. `<dest>/<title> — Edit Pack/` with the clip MP4 (`video`), a WAV (−14 LUFS 48 kHz when `normalize`) and markers computed on those exact files. A half-built pack folder is removed on failure or cancel. |
 | `analyze` | `url` | `{bpm, key ("F# minor"), altKey, confidence, beats[], downbeats[] (Phase 4), seconds}`. Runs librosa on the cached preview audio (the first 20 min at most) and caches the result per video in `analysis.json`. It runs on a single dedicated worker and back-fills BPM/key on library rows. |
 
 Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}}`. The `hint` is a one-line fix the user can act on (see `companion/jobs/errors.py`).
@@ -47,6 +50,12 @@ Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}
 | `notice` | `code, message` | e.g. `restarting` after a yt-dlp update |
 
 `JobSnapshot = {id, kind, title, detail, url, status (queued, running, done, error, cancelled or interrupted), stage, percent, eta, paths, error, createdAt, finishedAt}`. Jobs persist to `~/.grabbr/jobs.json` (the last 50). Jobs that were running when the host died load back as `interrupted`.
+
+`ToolOptions = {url, dest, range ({start,end} or null = whole video), title?, density (every, every2 or downbeats), sceneCuts, video{quality,format}, normalize}`
+
+- **Models:** demucs and beat_this weights live in `~/.grabbr/models`. `install.sh` fetches them once, via `companion/prefetch_models.py`.
+- **Offline at runtime:** the host sets `HF_HUB_OFFLINE=1`, so jobs never download anything. yt-dlp is still the only network traffic.
+- **Capabilities:** `hello.capabilities` reports `stems`, `downbeats` and `scenes`, so the panel can explain what's missing.
 
 ### Audio tools (`download.audio`, audio mode only)
 

@@ -5,3 +5,8 @@ numpy>=2.1
 librosa>=1.0,<2
 pedalboard>=0.9.25
 soundfile>=0.13
+# Phase 4: stems + downbeats + scene cuts (torch/opencv ship arm64 wheels; weights via prefetch_models.py)
+demucs>=4.1,<5
+beat-this>=1.1
+scenedetect>=0.7,<0.8
+opencv-python>=4.10

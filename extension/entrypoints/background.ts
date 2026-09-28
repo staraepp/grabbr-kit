@@ -9,7 +9,7 @@
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { EMPTY_MARKS, markIn, markOut, timecode, type ClipMarks } from '@/lib/clip';
-import { buildQuickRequest, pillInfo, quickDest, type QuickKind } from '@/lib/grabs';
+import { buildQuickRequest, buildToolRequest, pillInfo, quickDest, type QuickKind } from '@/lib/grabs';
 import { HostConnection } from '@/lib/host';
 import {
   PANEL_PORT,
@@ -110,7 +110,8 @@ export default defineBackground(() => {
   // ---- companion requests ----
   async function forward(msg: HostRequest): Promise<unknown> {
     const data = await host.send(msg);
-    if ((msg.type === 'pick_folder' || msg.type === 'download') && state.hello) {
+    if (state.hello && data && typeof data === 'object' && 'recents' in data && Array.isArray(data.recents)) {
+      // pick_folder, download and the Tools jobs all return the updated recent folders
       state.hello = { ...state.hello, recents: (data as PickFolderData).recents };
     } else if (msg.type === 'clear_jobs') {
       state.jobs = (data as { jobs: HelloData['jobs'] }).jobs;
@@ -213,6 +214,26 @@ export default defineBackground(() => {
   });
 
   // ---- quick grabs: ⌥⇧Y and the player pill ----
+  /** Edit Pack from the pill: the clip if In/Out are set, else the whole video. */
+  async function quickPack(url: string, title: string | undefined, tabId: number | null): Promise<string> {
+    const target = parseSupportedUrl(url);
+    const dest = quickDest(lastGrab, prefs);
+    if (!target) throw new UserFacingError('Open a YouTube or TikTok video first.');
+    if (!dest) throw new UserFacingError('Choose a save folder in the GRABBR panel first.');
+    await clipsReady;
+    const duration = tabId !== null ? ((await playhead(tabId).catch(() => null))?.duration ?? null) : null;
+    const req = buildToolRequest({
+      url: target.canonical,
+      title: title?.replace(/ - YouTube$|\s*\|\s*TikTok$/, ''),
+      dest,
+      prefs,
+      marks: state.clips[target.canonical] ?? EMPTY_MARKS,
+      duration,
+    });
+    await forward({ type: 'edit_pack', ...req });
+    return req.range ? `Building Edit Pack · ${(req.range.end - req.range.start).toFixed(1)}s` : 'Building Edit Pack';
+  }
+
   async function quickGrab(kind: QuickKind, url: string, title: string | undefined, tabId: number | null): Promise<string> {
     const target = parseSupportedUrl(url);
     const dest = quickDest(lastGrab, prefs);
@@ -273,17 +294,13 @@ export default defineBackground(() => {
       return false;
     }
     if (msg.type === 'pill:grab') {
-      if (msg.kind === 'pack') {
-        sendResponse({ ok: false, message: 'Edit Pack arrives in Phase 4.' } satisfies PillGrabResult);
-        return false;
-      }
       if (!quickDest(lastGrab, prefs) || (msg.kind === 'last' && !lastGrab)) {
         // Needs a folder / first grab: open the panel while we still have the click's user gesture.
         if (sender.tab?.windowId !== undefined) void browser.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
         sendResponse({ ok: false, message: 'Pick a folder in the GRABBR panel', openPanel: true } satisfies PillGrabResult);
         return false;
       }
-      quickGrab(msg.kind, msg.url, msg.title, tabId).then(
+      (msg.kind === 'pack' ? quickPack(msg.url, msg.title, tabId) : quickGrab(msg.kind, msg.url, msg.title, tabId)).then(
         (message) => sendResponse({ ok: true, message } satisfies PillGrabResult),
         (err: unknown) => sendResponse({ ok: false, message: toError(err).message } satisfies PillGrabResult),
       );

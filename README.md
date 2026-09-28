@@ -8,7 +8,7 @@ It is never published. Install it with **Load unpacked**. It's for Chrome only, 
 - `prompt.md`: how the build is run, phase by phase
 - `ref.md` + `refs/`: research notes
 - `HANDOFF.md`: current state, known issues, next steps
-- `docs/`: protocol, troubleshooting, AE inbox schema
+- `docs/`: protocol, troubleshooting, AE inbox schema (`docs/ae-inbox.md`)
 
 ## Install
 
@@ -34,7 +34,9 @@ companion/            Python 3.12 native messaging host (runs from ~/.grabbr/hos
   grabbr_host.py      framing, dispatch, worker threads
   jobs/               registry (jobs.json), download, update, errors (hints)
   media/              probe, formats (yt-dlp options), ranges (clips), preview (waveform), thumbs, ffprobe, naming, tools
-  analysis/           BPM/key/beats (librosa) + per-video cache
+  analysis/           BPM/key (librosa), beats/downbeats (beat_this), scene cuts (PySceneDetect), cache
+  markers/            AE marker .jsx/.json builder + ~/GRABBR/AE-Inbox manifest
+  mlenv.py            model paths (~/.grabbr/models) + offline hubs; prefetch_models.py fills them
   media/audiofx.py    audio tool settings -> ffmpeg filters (pure); audiochain.py runs them
   library.py          SQLite history (~/.grabbr/library.db)
   security.py folders.py mac.py protocol.py
@@ -55,6 +57,8 @@ E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ node scripts/e2e.mjs clip   
 node scripts/tiktok-smoke.mjs                                   # pill + playhead on TikTok
 E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs audio  # BPM/key chips + slowed/reverb WAV at −14 LUFS
 ~/.grabbr/venv/bin/python scripts/drive_host.py analyze URL      # BPM / key / beats as JSON
+E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs tools  # clip -> Edit Pack via the Tools tab
+~/.grabbr/venv/bin/python scripts/drive_host.py stems URL --dest DIR --start 30 --end 60
 ~/.grabbr/venv/bin/python scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio
 ```
 

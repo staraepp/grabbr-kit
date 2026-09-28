@@ -32,6 +32,8 @@ export interface PillInfo {
   audio: string;
   clip: ClipMarks;
   clipLength: number | null;
+  /** Edit Pack detail, e.g. "24.4s · 4 files" */
+  pack: string;
   canGrab: boolean;
 }
 

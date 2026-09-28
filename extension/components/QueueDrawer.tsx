@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { fileName, formatEta } from '@/lib/format';
 import { isActive, type JobSnapshot } from '@/lib/protocol';
 import { GhostRound, ProgressBar, QuietButton } from './controls';
-import { AlertIcon, AudioIcon, CheckIcon, ChevronIcon, CloseIcon, DownloadIcon, RefreshIcon, RevealIcon } from './icons';
+import { AlertIcon, AudioIcon, CheckIcon, ChevronIcon, CloseIcon, DownloadIcon, MarkersIcon, PackIcon, RefreshIcon, RevealIcon, StemsIcon } from './icons';
 import { LiquidGlass } from './LiquidGlass';
 import { EASE_OUT } from './motion';
 import styles from './queue.module.css';
@@ -62,7 +62,13 @@ function JobTile({ job }: { job: JobSnapshot }) {
         <RefreshIcon size={18} />
       </span>
     );
-  return <span className={styles.tile}>{/audio|wav|mp3|m4a/i.test(job.detail) ? <AudioIcon size={18} /> : <DownloadIcon size={18} />}</span>;
+  const icon =
+    job.kind === 'edit_pack' ? <PackIcon size={18} />
+    : job.kind === 'stems' ? <StemsIcon size={18} />
+    : job.kind === 'markers' ? <MarkersIcon size={18} />
+    : /audio|wav|mp3|m4a/i.test(job.detail) ? <AudioIcon size={18} />
+    : <DownloadIcon size={18} />;
+  return <span className={styles.tile}>{icon}</span>;
 }
 
 function JobRow({ job, onCancel, onReveal }: { job: JobSnapshot; onCancel: (id: string) => void; onReveal: (path: string) => void }) {

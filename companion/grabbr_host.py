@@ -26,11 +26,12 @@ from collections.abc import Callable  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from logging.handlers import RotatingFileHandler  # noqa: E402
 from pathlib import Path  # noqa: E402
-from typing import Any  # noqa: E402
+from typing import Any, Literal  # noqa: E402
 
 import folders  # noqa: E402
 import library  # noqa: E402
 import mac  # noqa: E402
+import mlenv  # noqa: E402
 import paths  # noqa: E402
 from jobs.errors import hint_for  # noqa: E402
 from jobs.registry import JobRegistry  # noqa: E402
@@ -77,6 +78,9 @@ class Host:
             "library_query": self.on_library_query,
             "library_delete": self.on_library_delete,
             "analyze": self.on_analyze,
+            "stems": self.on_stems,
+            "markers": self.on_markers,
+            "edit_pack": self.on_edit_pack,
         }
         # handlers that may block (network, dialogs) run on the request pool
         self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify", "waveform", "library_query", "library_delete"}
@@ -160,6 +164,36 @@ class Host:
         job = self.registry.create("download", (hint_title or spec.url.canonical)[:300], spec.describe(), spec.url.canonical)
         self.jobs.submit(run_download, job, spec, dest, self.registry, msg)
         return {"jobId": job.id, "recents": folders.recents()}
+
+    def _tool_job(self, kind: Literal["stems", "markers", "edit_pack"], msg: dict[str, Any]) -> dict[str, Any]:
+        from jobs import tools
+        from jobs.toolspec import parse_tool_request
+
+        spec = parse_tool_request(msg)
+        dest = folders.require_allowed_dest(msg.get("dest"))
+        folders.remember(dest)
+        hint_title = msg.get("title") if isinstance(msg.get("title"), str) else None
+        job = self.registry.create(kind, (hint_title or spec.url.canonical)[:300], spec.describe(kind), spec.url.canonical)
+        settings = {"tool": kind, **spec.settings()}
+        if kind == "stems":
+            self.jobs.submit(tools.run_stems, job, spec.url, dest, spec.clip, self.registry, settings)
+        elif kind == "markers":
+            self.jobs.submit(tools.run_markers, job, spec.url, dest, spec.clip, spec.density, spec.scene_cuts, self.registry, settings)
+        else:
+            self.jobs.submit(
+                tools.run_edit_pack, job, spec.url, dest, spec.clip, spec.quality, spec.video_format,
+                spec.normalize, spec.density, spec.scene_cuts, self.registry, settings,
+            )
+        return {"jobId": job.id, "recents": folders.recents()}
+
+    def on_stems(self, msg: dict[str, Any]) -> dict[str, Any]:
+        return self._tool_job("stems", msg)
+
+    def on_markers(self, msg: dict[str, Any]) -> dict[str, Any]:
+        return self._tool_job("markers", msg)
+
+    def on_edit_pack(self, msg: dict[str, Any]) -> dict[str, Any]:
+        return self._tool_job("edit_pack", msg)
 
     def on_cancel(self, msg: dict[str, Any]) -> dict[str, Any]:
         job_id = msg.get("jobId")
@@ -258,6 +292,7 @@ class Host:
 
 def main() -> None:
     _setup_logging()
+    mlenv.configure()
     Host().serve()
 
 

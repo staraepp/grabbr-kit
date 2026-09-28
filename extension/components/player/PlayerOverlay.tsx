@@ -160,10 +160,10 @@ export function PlayerOverlay({ store, actions, site }: { store: OverlayStore; a
               <span className="menu-label">Clip in → out</span>
               <span className="menu-detail">{clipLen !== null ? `${clipLen.toFixed(1)}s` : 'set ⌥⇧I / ⌥⇧O'}</span>
             </button>
-            <button type="button" role="menuitem" className="menu-row" disabled title="Arrives in Phase 4" onClick={() => choose('pack')}>
+            <button type="button" role="menuitem" className="menu-row" onClick={() => choose('pack')} title="Clip + WAV + AE markers in one folder">
               <span className="menu-icon warm"><Icon d={ICONS.pack} /></span>
               <span className="menu-label">Edit Pack</span>
-              <span className="menu-detail">3 files</span>
+              <span className="menu-detail">{info?.pack ?? '…'}</span>
             </button>
             <p className="menu-foot">Click the pill = last used · ⌥⇧Y</p>
           </div>

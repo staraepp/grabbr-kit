@@ -8,6 +8,9 @@ Examples:
   scripts/drive_host.py download URL --dest DIR --cancel-after 1.5
   scripts/drive_host.py download URL --dest DIR --mode audio --speed 0.85 --reverb 0.35 --fade-out 1
   scripts/drive_host.py analyze URL
+  scripts/drive_host.py stems URL --dest DIR --start 30 --end 60
+  scripts/drive_host.py markers URL --dest DIR --density downbeats [--no-cuts]
+  scripts/drive_host.py edit_pack URL --dest DIR --start 30 --end 45 --quality 720
 
 `--dest` is added to the host's picked-folder allowlist first (the real
 extension only gets there through the macOS picker). Use GRABBR_HOME to run
@@ -76,6 +79,8 @@ def main() -> int:
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--reverb", type=float, default=0.0)
     ap.add_argument("--pitch-lock", action="store_true")
+    ap.add_argument("--density", default="every")
+    ap.add_argument("--no-cuts", action="store_true")
     ap.add_argument("--cancel-after", type=float)
     ap.add_argument("--timeout", type=float, default=600)
     args = ap.parse_args()
@@ -84,7 +89,7 @@ def main() -> int:
     msg: dict = {"id": "1", "type": args.type}
     if args.url:
         msg["url"] = args.url
-    if args.type == "download":
+    if args.type in ("download", "stems", "markers", "edit_pack"):
         if not args.dest:
             ap.error("--dest is required for download")
         dest = str(Path(args.dest).expanduser().resolve())
@@ -102,6 +107,7 @@ def main() -> int:
                 "fadeIn": args.fade_in, "fadeOut": args.fade_out, "speed": args.speed, "reverb": args.reverb,
                 "pitchLock": args.pitch_lock,
             },
+            "density": args.density, "sceneCuts": not args.no_cuts,
         })
     send(proc, msg)
 

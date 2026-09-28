@@ -9,8 +9,8 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
 | 1. Plumbing | done |
 | 2. Clip + player pill + Library | done |
 | 3. Audio tools + BPM/key | done |
-| 4. Stems + AE markers + Edit Pack | next |
-| 5. Upscale | – |
+| 4. Stems + AE markers + Edit Pack | done |
+| 5. Upscale | next |
 | 6. Liquid glass + goo + live upscale | – |
 
 ## Phase 1: what exists
@@ -87,7 +87,33 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - `install.sh` lipo-checks all 262 native libraries in the venv (all arm64)
 - Screenshots: `docs/screens/p3-*.png`.
 
+## Phase 4: what exists
+
+- **Tools tab** (per the mockup)
+  - a "Tools work on" switch: Clip In–Out (when set) or Whole video
+  - the Edit Pack card with its contents as checked chips, and "Build Edit Pack"
+  - Stems → Split; AE markers → Export
+  - density: Every beat / Every 2nd / Downbeats; "Scene-cut markers too"
+  - capability-aware messages when something isn't installed
+- **Pill:** Edit Pack is live. It uses the clip when In/Out are set, else the whole video.
+- **Companion** (`jobs/tools.py`, `jobs/toolspec.py`, `markers/`, `analysis/beats.py`, `analysis/scenes.py`, `mlenv.py`)
+  - stems: demucs in a subprocess (killable, so cancel works), with MPS falling back to CPU
+  - beats: beat_this on CPU (~1 s per 30 s of audio). Near-duplicate detections are merged; librosa + every-4th downbeat is the fallback.
+  - cuts: PySceneDetect AdaptiveDetector, run in 5 s chunks so cancel works
+  - markers `.jsx`: ES3, idempotent via a `grabbr=1` marker parameter, comp time = `startTime + t × stretch`
+  - AE Inbox: `~/GRABBR/AE-Inbox` plus `inbox.json`, newest first, documented in `docs/ae-inbox.md`
+  - models: fetched by `install.sh` into `~/.grabbr/models`, then run offline
+- **Verified** (Never Gonna Give You Up)
+  - markers 0:30–1:00: 57 beats at a clean 0.52–0.54 s grid, 19 cuts
+  - stems 30 s: 6.7 s total on MPS. 48 kHz 24-bit, exactly 30.000 s each; vocals and instrumental correlate at only 0.13.
+  - Edit Pack 0:43–0:58 through the panel: MP4 of 375 frames at 25 fps (15.000 s), WAV 15.000 s at −14.0 LUFS, 29 beats, 8 cuts, inbox entry
+  - the `.jsx` runs against a mock AE in node: comp-time offsets, clipping to in/out, and a second run replaces rather than duplicates
+- Screenshots: `docs/screens/p4-*.png`.
+
 ## Known issues / notes
+
+- **Downbeats:** beat_this sometimes reports 2-beat bars on 4/4 songs, or drifts between 2 and 4 within a section. It's worse on low-bitrate audio, which is why markers use the best audio rather than the preview. Beats themselves are solid. If bars look halved, pick "Every beat" or "Every 2nd" density.
+- **Scene cuts:** a whole long video downloads a ≤480p proxy for scene detection, which takes time. Clips are fast.
 
 - **loudnorm fallback:** when reverb pushes float peaks above 0 dBFS, loudnorm can't hit −1 dBTP with linear gain and falls back to its dynamic mode. The log line `audio chain … normalization: dynamic` records this. The integrated result is still −14.0 LUFS. Target LRA 11 keeps the gain nearly constant for music.
 - **BPM** can be half or double the true tempo (the classic tempo-octave miss). The chip tooltip says so.

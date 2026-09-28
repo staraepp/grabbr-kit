@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -302,15 +303,16 @@ def unique_path(folder: str, stem: str, ext: str) -> str:
 DOWNLOAD_SHARE = 55.0  # % of the bar for the download when the audio chain runs afterwards
 
 
-def process_fetched_audio(job: Job, spec: DownloadSpec, fetched: Fetched, dest: str, registry: JobRegistry) -> list[str]:
+def process_fetched_audio(job: Job, spec: DownloadSpec, fetched: Fetched, dest: str, registry: JobRegistry, span: tuple[float, float] = (DOWNLOAD_SHARE, 100.0)) -> list[str]:
     """Run the audio tools on the raw download (in temp) and put the result in `dest`."""
     work = paths.tmp_dir() / job.id / "fx"
     src = fetched.files[0]
     stem = os.path.splitext(os.path.basename(src))[0]
     out_tmp = work / f"out.{spec.audio_format}"
+    lo, hi = span
 
     def report(stage: str, fraction: float) -> None:
-        registry.progress(job, stage, DOWNLOAD_SHARE + (100.0 - DOWNLOAD_SHARE) * fraction, None)
+        registry.progress(job, stage, lo + (hi - lo) * fraction, None)
 
     try:
         process_audio(Path(src), out_tmp, spec.audio_format, spec.audio_fx, work, job.cancel_event, report)
@@ -318,6 +320,7 @@ def process_fetched_audio(job: Job, spec: DownloadSpec, fetched: Fetched, dest: 
         raise DownloadCancelled("cancelled") from exc
     final = unique_path(dest, stem, spec.audio_format)
     shutil.move(str(out_tmp), final)
+    shutil.rmtree(work, ignore_errors=True)
     files = [final]
     for extra in fetched.files[1:]:  # e.g. an .srt saved next to the audio
         extra_stem, extra_ext = os.path.splitext(os.path.basename(extra))
@@ -327,23 +330,31 @@ def process_fetched_audio(job: Job, spec: DownloadSpec, fetched: Fetched, dest: 
     return files
 
 
+def grab(job: Job, spec: DownloadSpec, dest: str, registry: JobRegistry, span: tuple[float, float] = (0.0, 100.0)) -> tuple[Fetched, list[str]]:
+    """Download (and cut / process) one file into `dest`. Used by downloads and the Tools jobs."""
+    lo, hi = span
+    if spec.processed:
+        mid = lo + (hi - lo) * DOWNLOAD_SHARE / 100.0
+        raw_dir = paths.tmp_dir() / job.id / f"raw-{uuid.uuid4().hex[:6]}"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        suffix = " ".join(p for p in (clip_suffix(spec.clip) if spec.clip else "", spec.audio_fx.suffix()) if p)
+        fetched = fetch_media(job, spec, str(raw_dir), registry, span=(lo, mid), suffix=suffix)
+        files = process_fetched_audio(job, spec, fetched, dest, registry, span=(mid, hi))
+        shutil.rmtree(raw_dir, ignore_errors=True)
+        return fetched, files
+    fetched = fetch_media(job, spec, dest, registry, span=span)
+    warning = verify_clip(fetched.files[0], spec)
+    if warning:
+        registry.update_meta(job, detail=f"{job.detail} · {warning}")
+    return fetched, fetched.files
+
+
 def run_download(job: Job, spec: DownloadSpec, dest: str, registry: JobRegistry, msg: dict[str, Any]) -> None:
     if not registry.start(job):
         return
     log.info("job %s: %s %s -> %s", job.id, spec.url.canonical, spec.describe(), dest)
     try:
-        if spec.processed:
-            raw_dir = paths.tmp_dir() / job.id / "raw"
-            raw_dir.mkdir(parents=True, exist_ok=True)
-            suffix = " ".join(p for p in (clip_suffix(spec.clip) if spec.clip else "", spec.audio_fx.suffix()) if p)
-            fetched = fetch_media(job, spec, str(raw_dir), registry, span=(0.0, DOWNLOAD_SHARE), suffix=suffix)
-            files = process_fetched_audio(job, spec, fetched, dest, registry)
-        else:
-            fetched = fetch_media(job, spec, dest, registry)
-            files = fetched.files
-            warning = verify_clip(files[0], spec)
-            if warning:
-                registry.update_meta(job, detail=f"{job.detail} · {warning}")
+        fetched, files = grab(job, spec, dest, registry)
         record(job, spec, fetched, files, request_settings(msg))
         registry.finish(job, files)
         mac.notify("GRABBR", f"Saved {os.path.basename(files[0])}")

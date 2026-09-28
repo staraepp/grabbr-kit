@@ -77,6 +77,12 @@ def _importable(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
 
 
+def _ml_capabilities() -> dict[str, bool]:
+    import mlenv
+
+    return mlenv.capabilities()
+
+
 def capabilities() -> dict[str, object]:
     tools = tool_paths()
     versions = _versions()
@@ -89,5 +95,6 @@ def capabilities() -> dict[str, object]:
         "topaz": detect_topaz(),
         "analysis": _importable("librosa"),
         "reverb": _importable("pedalboard") and _importable("soundfile"),
+        **_ml_capabilities(),
         "executable": sys.executable,
     }

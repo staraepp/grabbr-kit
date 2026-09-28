@@ -145,17 +145,29 @@ try {
     const end = await waitForStatus(started.id, ['cancelled', 'done', 'error'], 20000);
     console.log('after cancel click:', end.status);
   }
+  // Use YouTube's own player API so its play state stays in sync (pausing the <video> directly gets undone).
+  const seekPage = (t) => yt.evaluate(async (tt) => {
+    const player = document.querySelector('#movie_player');
+    const v = player.querySelector('video');
+    player.pauseVideo();
+    player.seekTo(tt, true);
+    await new Promise((r) => setTimeout(r, 800));
+    return [v.currentTime, v.paused];
+  }, t);
+  const markClip = async (a, b) => {
+    await yt.waitForSelector('#movie_player video', { timeout: 30000 });
+    await panel.getByRole('tab', { name: 'Clip' }).click();
+    await panel.waitForTimeout(1500);
+    await seekPage(a);
+    await panel.getByRole('button', { name: /Mark in/ }).click();
+    await panel.waitForTimeout(400);
+    await seekPage(b);
+    await panel.getByRole('button', { name: /Mark out/ }).click();
+    await panel.getByText(new RegExp(`Grab clip · ${(b - a).toFixed(1).replace('.', '\\.')}s`)).waitFor({ timeout: 10000 });
+  };
+
   if (scenario === 'clip') {
     // Seek the page video, mark In/Out from the panel, grab the clip, check its length.
-    // Use YouTube's own player API so its play state stays in sync (pausing the <video> directly gets undone).
-    const seekPage = (t) => yt.evaluate(async (tt) => {
-      const player = document.querySelector('#movie_player');
-      const v = player.querySelector('video');
-      player.pauseVideo();
-      player.seekTo(tt, true);
-      await new Promise((r) => setTimeout(r, 800));
-      return [v.currentTime, v.paused];
-    }, t);
     await yt.waitForSelector('#movie_player video', { timeout: 30000 });
     await panel.getByRole('tab', { name: 'Clip' }).click();
     await panel.waitForTimeout(1500);
@@ -239,6 +251,39 @@ try {
     await panel.locator('canvas').first().waitFor();
     await panel.waitForTimeout(3000);
     await panel.screenshot({ path: join(SHOTS, 'p3-clip-beats.png') });
+  }
+  if (scenario === 'tools') {
+    await markClip(43, 58);
+    await panel.getByRole('tab', { name: 'Tools' }).click();
+    await panel.getByText(/\d+ BPM/).waitFor({ timeout: 120000 });
+    await panel.waitForTimeout(500);
+    await panel.screenshot({ path: join(SHOTS, 'p4-tools.png'), fullPage: true });
+
+    const known = (await newestJob())?.id;
+    await panel.getByRole('button', { name: 'Build Edit Pack' }).click();
+    const job = await waitForNewJob(known);
+    console.log('pack job:', job.kind, job.detail);
+    const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 300000);
+    console.log('pack', finished.status, finished.detail, finished.paths.map((p) => p.split('/').slice(-2).join('/')), finished.error);
+    await panel.waitForTimeout(500);
+    await panel.screenshot({ path: join(SHOTS, 'p4-pack-done.png') });
+
+    await yt.bringToFront();
+    const pill = yt.locator('grabbr-player');
+    const chev = pill.getByRole('button', { name: 'More grab options' });
+    const box = await chev.boundingBox();
+    for (const dx of [0, 12, -12, 6]) await yt.mouse.move(box.x - 120 + dx, box.y + 60);
+    await yt.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await chev.click({ force: true });
+    await yt.waitForTimeout(400);
+    await yt.locator('#movie_player').screenshot({ path: join(SHOTS, 'p4-pill-menu.png') });
+    await yt.keyboard.press('Escape');
+
+    await panel.bringToFront();
+    await panel.getByRole('button', { name: 'Library' }).click();
+    await panel.getByRole('option').first().waitFor({ timeout: 10000 });
+    await panel.waitForTimeout(500);
+    await panel.screenshot({ path: join(SHOTS, 'p4-library.png') });
   }
 } finally {
   await cleanup();

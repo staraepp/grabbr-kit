@@ -65,7 +65,7 @@ def _read_exact(stream: BinaryIO, n: int) -> bytes | None:
 # --- Shapes (documentation for the Python side; runtime validation lives in handlers) ---
 
 JobStatus = Literal["queued", "running", "done", "error", "cancelled", "interrupted"]
-JobKind = Literal["download", "update_ytdlp"]
+JobKind = Literal["download", "update_ytdlp", "stems", "markers", "edit_pack"]
 
 
 class ErrorInfo(TypedDict):

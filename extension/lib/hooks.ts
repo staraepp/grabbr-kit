@@ -3,7 +3,7 @@ import { browser, type Browser } from 'wxt/browser';
 import type { Bridge } from './bridge';
 import { RequestError } from './bridge';
 import { PLAYER_PORT, type PlayerPortMessage, type PlayheadInfo } from './player';
-import type { ErrorInfo, ProbeData, WaveformData } from './protocol';
+import type { AnalysisData, ErrorInfo, ProbeData, WaveformData } from './protocol';
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type GrabPrefs } from './settings';
 import { parseSupportedUrl, type SupportedUrl } from './urls';
 
@@ -204,4 +204,66 @@ export function useWaveform(bridge: Bridge, url: string | null, enabled: boolean
     };
   }, [url, enabled]);
   return state;
+}
+
+const analysisCache = new Map<string, AnalysisData>();
+/** Auto-analysis only for song-length videos; longer ones get a button (it fetches the whole audio). */
+export const AUTO_ANALYSIS_MAX_SECONDS = 20 * 60;
+
+export type AnalysisState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'ready'; data: AnalysisData }
+  | { kind: 'error'; error: ErrorInfo };
+
+/**
+ * BPM/key/beats for a video, computed by the companion from its low-bitrate preview audio
+ * and cached per video there (and per panel session here). Runs automatically when `auto`.
+ */
+export function useAnalysis(bridge: Bridge, url: string | null, auto: boolean): [AnalysisState, () => void] {
+  const [state, setState] = useState<AnalysisState>({ kind: 'idle' });
+  const [manual, setManual] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const requestRef = useRef(bridge.request);
+  requestRef.current = bridge.request;
+  const wanted = !!url && (auto || manual === url);
+
+  useEffect(() => {
+    if (!url) {
+      setState({ kind: 'idle' });
+      return;
+    }
+    const cached = analysisCache.get(url);
+    if (cached) {
+      setState({ kind: 'ready', data: cached });
+      return;
+    }
+    if (!wanted) {
+      setState({ kind: 'idle' });
+      return;
+    }
+    let stale = false;
+    setState({ kind: 'loading' });
+    requestRef.current({ type: 'analyze', url }).then(
+      (data) => {
+        analysisCache.set(url, data);
+        if (!stale) setState({ kind: 'ready', data });
+      },
+      (err: unknown) => {
+        if (!stale) setState({ kind: 'error', error: err instanceof RequestError ? err.info : { message: String(err) } });
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [url, wanted, attempt]);
+
+  /** Start (long videos) or retry (after an error). */
+  const run = useCallback(() => {
+    if (!url) return;
+    setManual(url);
+    setAttempt((n) => n + 1);
+  }, [url]);
+
+  return [state, run];
 }

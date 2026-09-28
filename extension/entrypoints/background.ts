@@ -29,7 +29,7 @@ import {
   type HostRequest,
   type PickFolderData,
 } from '@/lib/protocol';
-import { DEFAULT_PREFS, loadLastGrab, loadPrefs, STORAGE_KEYS, type GrabPrefs, type LastGrab } from '@/lib/settings';
+import { DEFAULT_PREFS, loadLastGrab, loadPrefs, normalizeLastGrab, normalizePrefs, STORAGE_KEYS, type GrabPrefs, type LastGrab } from '@/lib/settings';
 import { parseSupportedUrl } from '@/lib/urls';
 
 const BADGE_BLUE = '#2458E6';
@@ -208,8 +208,8 @@ export default defineBackground(() => {
   void loadPrefs().then((v) => (prefs = v));
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (STORAGE_KEYS.lastGrab in changes) lastGrab = (changes[STORAGE_KEYS.lastGrab]?.newValue as LastGrab | undefined) ?? null;
-    if (STORAGE_KEYS.prefs in changes) prefs = { ...DEFAULT_PREFS, ...(changes[STORAGE_KEYS.prefs]?.newValue as Partial<GrabPrefs>) };
+    if (STORAGE_KEYS.lastGrab in changes) lastGrab = normalizeLastGrab(changes[STORAGE_KEYS.lastGrab]?.newValue as LastGrab | undefined);
+    if (STORAGE_KEYS.prefs in changes) prefs = normalizePrefs(changes[STORAGE_KEYS.prefs]?.newValue as Partial<GrabPrefs> | undefined);
   });
 
   // ---- quick grabs: ⌥⇧Y and the player pill ----

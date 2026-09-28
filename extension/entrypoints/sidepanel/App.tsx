@@ -1,5 +1,6 @@
 import { MotionConfig } from 'motion/react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AnalysisChips } from '@/components/AnalysisChips';
 import { Backdrop } from '@/components/Backdrop';
 import { ClipMode } from '@/components/clip/ClipMode';
 import { CompanionMissing } from '@/components/CompanionMissing';
@@ -8,18 +9,19 @@ import { Header } from '@/components/Header';
 import { AudioIcon, ClipIcon, CloseIcon, DownloadIcon, ToolsIcon } from '@/components/icons';
 import { LibraryView } from '@/components/library/LibraryView';
 import { LiquidGlass } from '@/components/LiquidGlass';
-import { AUDIO_LABEL, AudioMode } from '@/components/modes/AudioMode';
+import { AudioMode } from '@/components/modes/AudioMode';
 import { VideoMode } from '@/components/modes/VideoMode';
 import { ModeTabs, panelId, tabId as tabElementId, type ModeTab } from '@/components/ModeTabs';
 import { NowPlayingCard } from '@/components/NowPlayingCard';
 import { QueueDrawer } from '@/components/QueueDrawer';
 import { SaveTo } from '@/components/SaveTo';
 import { SettingsSheet } from '@/components/SettingsSheet';
+import { AUDIO_FORMAT_LABEL } from '@/lib/audio';
 import { RequestError, useBridge } from '@/lib/bridge';
 import { clipLength, EMPTY_MARKS, rangeForExport } from '@/lib/clip';
 import { cleanTabTitle, folderLabel, homeFromLogsDir } from '@/lib/format';
-import { useActiveTab, usePlayhead, usePrefs, useProbe, useWaveform, type ActiveTab } from '@/lib/hooks';
-import { isActive, type DownloadOptions, type ErrorInfo, type LibraryItem } from '@/lib/protocol';
+import { AUTO_ANALYSIS_MAX_SECONDS, useActiveTab, useAnalysis, usePlayhead, usePrefs, useProbe, useWaveform, type ActiveTab } from '@/lib/hooks';
+import { DEFAULT_AUDIO, isActive, type DownloadOptions, type ErrorInfo, type LibraryItem } from '@/lib/protocol';
 import { loadLastGrab, saveLastGrab } from '@/lib/settings';
 import { parseSupportedUrl } from '@/lib/urls';
 
@@ -55,6 +57,13 @@ export function App() {
   const [error, setError] = useState<ErrorInfo | null>(null);
 
   const wave = useWaveform(bridge, url, hostReady && mode === 'clip');
+
+  // BPM/key: automatic for song-length videos once the probe is in, on demand for long ones.
+  const caps = state?.hello?.capabilities;
+  const canAnalyze = hostReady && caps?.analysis !== false && !!probeData && !probeData.isLive;
+  const [analysis, runAnalysis] = useAnalysis(bridge, canAnalyze ? url : null, (probeData?.duration ?? Infinity) <= AUTO_ANALYSIS_MAX_SECONDS);
+  const beats = analysis.kind === 'ready' ? analysis.data.beats : [];
+  const downbeats = analysis.kind === 'ready' ? analysis.data.downbeats : [];
   const playhead = usePlayhead(mode === 'clip' ? pageTabId : null);
   const marks = (url && state?.clips[url]) || EMPTY_MARKS;
 
@@ -108,7 +117,7 @@ export function App() {
             url, dest, title, range, subs: 'off', subLang: null, subAuto: false,
             mode: prefs.clipOutput === 'wav' ? 'audio' : 'video',
             video: prefs.video,
-            audio: prefs.clipOutput === 'wav' ? { format: 'wav' } : prefs.audio,
+            audio: prefs.clipOutput === 'wav' ? { ...prefs.audio, format: 'wav' } : prefs.audio, // clip audio: loudness only
           };
         } else if (mode === 'video' || mode === 'audio') {
           const sub = mode === 'video' && prefs.subs !== 'off' ? probeData?.subtitles.find((s) => s.lang === subLang) : undefined;
@@ -144,7 +153,7 @@ export function App() {
     setPrefs((p) => ({
       ...p,
       video: s.video ?? p.video,
-      audio: s.audio ?? p.audio,
+      audio: s.audio ? { ...DEFAULT_AUDIO, ...s.audio } : p.audio,
       subs: s.subs ?? p.subs,
       clipOutput: item.kind === 'clip' && s.mode === 'audio' ? 'wav' : item.kind === 'clip' ? 'video' : p.clipOutput,
     }));
@@ -157,7 +166,7 @@ export function App() {
   };
 
   const grabLabel = useMemo(() => {
-    if (mode === 'audio') return `Grab audio · ${AUDIO_LABEL[prefs.audio.format]}`;
+    if (mode === 'audio') return `Grab audio · ${AUDIO_FORMAT_LABEL[prefs.audio.format]}`;
     if (mode === 'clip') {
       const len = clipLength(marks);
       return len !== null ? `Grab clip · ${len.toFixed(1)}s` : 'Grab clip';
@@ -192,7 +201,13 @@ export function App() {
                     </QuietButton>
                   </div>
                 ) : null}
-                <NowPlayingCard tab={tab} probe={probe} hostReady={hostReady} onRetry={retryProbe} />
+                <NowPlayingCard
+                  tab={tab}
+                  probe={probe}
+                  hostReady={hostReady}
+                  onRetry={retryProbe}
+                  chips={canAnalyze ? <AnalysisChips state={analysis} onRun={runAnalysis} /> : undefined}
+                />
                 <ModeTabs value={mode} onChange={changeMode} />
 
                 <div role="tabpanel" id={panelId(mode)} aria-labelledby={tabElementId(mode)} className="flex flex-col gap-3">
@@ -207,8 +222,8 @@ export function App() {
                       marks={marks}
                       prefs={prefs}
                       onPrefs={setPrefs}
-                      beats={[]}
-                      downbeats={[]}
+                      beats={beats}
+                      downbeats={downbeats}
                       onError={(message) => setError({ message })}
                     />
                   ) : mode === 'clip' ? (
@@ -220,7 +235,7 @@ export function App() {
                       {mode === 'video' ? (
                         <VideoMode prefs={prefs} probe={probeData} subLang={subLang} onPrefs={setPrefs} onSubLang={setSubLang} />
                       ) : (
-                        <AudioMode prefs={prefs} onPrefs={setPrefs} />
+                        <AudioMode prefs={prefs} onPrefs={setPrefs} reverbAvailable={caps?.reverb !== false} />
                       )}
                       <section className="flex flex-col gap-2">
                         <h3 className="micro-label">Save to</h3>

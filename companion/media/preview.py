@@ -35,7 +35,7 @@ def cache_for(url: SupportedUrl) -> Path:
     return d
 
 
-def _lock_for(key: str) -> threading.Lock:
+def lock_for(key: str) -> threading.Lock:
     with _locks_guard:
         return _locks.setdefault(key, threading.Lock())
 
@@ -49,7 +49,7 @@ def existing_preview(url: SupportedUrl) -> Path | None:
 
 def ensure_preview_audio(url: SupportedUrl) -> Path:
     """Download the smallest audio stream once (TikTok has no audio-only: smallest combined file)."""
-    with _lock_for(f"{url.platform}-{url.video_id}"):
+    with lock_for(f"{url.platform}-{url.video_id}"):
         found = existing_preview(url)
         if found:
             return found

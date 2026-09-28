@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import yt_dlp
@@ -19,6 +20,7 @@ from analysis import cache as analysis_cache
 from jobs.errors import hint_for
 from jobs.registry import Job, JobRegistry
 from media import ffprobe, thumbs
+from media.audiochain import Cancelled, process_audio
 from media.formats import DownloadSpec, download_options
 from media.naming import build_basename
 from media.probe import pick_thumbnail
@@ -287,18 +289,64 @@ def fail_or_cancel(job: Job, registry: JobRegistry, exc: BaseException) -> None:
     registry.fail(job, message, hint_for(message, *warnings))
 
 
+def unique_path(folder: str, stem: str, ext: str) -> str:
+    """`<stem>.<ext>` in folder, or `<stem> (2).<ext>`… if that name is taken."""
+    candidate = os.path.join(folder, f"{stem}.{ext}")
+    n = 2
+    while os.path.exists(candidate):
+        candidate = os.path.join(folder, f"{stem} ({n}).{ext}")
+        n += 1
+    return candidate
+
+
+DOWNLOAD_SHARE = 55.0  # % of the bar for the download when the audio chain runs afterwards
+
+
+def process_fetched_audio(job: Job, spec: DownloadSpec, fetched: Fetched, dest: str, registry: JobRegistry) -> list[str]:
+    """Run the audio tools on the raw download (in temp) and put the result in `dest`."""
+    work = paths.tmp_dir() / job.id / "fx"
+    src = fetched.files[0]
+    stem = os.path.splitext(os.path.basename(src))[0]
+    out_tmp = work / f"out.{spec.audio_format}"
+
+    def report(stage: str, fraction: float) -> None:
+        registry.progress(job, stage, DOWNLOAD_SHARE + (100.0 - DOWNLOAD_SHARE) * fraction, None)
+
+    try:
+        process_audio(Path(src), out_tmp, spec.audio_format, spec.audio_fx, work, job.cancel_event, report)
+    except Cancelled as exc:
+        raise DownloadCancelled("cancelled") from exc
+    final = unique_path(dest, stem, spec.audio_format)
+    shutil.move(str(out_tmp), final)
+    files = [final]
+    for extra in fetched.files[1:]:  # e.g. an .srt saved next to the audio
+        extra_stem, extra_ext = os.path.splitext(os.path.basename(extra))
+        target = unique_path(dest, extra_stem, extra_ext.lstrip("."))
+        shutil.move(extra, target)
+        files.append(target)
+    return files
+
+
 def run_download(job: Job, spec: DownloadSpec, dest: str, registry: JobRegistry, msg: dict[str, Any]) -> None:
     if not registry.start(job):
         return
     log.info("job %s: %s %s -> %s", job.id, spec.url.canonical, spec.describe(), dest)
     try:
-        fetched = fetch_media(job, spec, dest, registry)
-        warning = verify_clip(fetched.files[0], spec)
-        if warning:
-            registry.update_meta(job, detail=f"{job.detail} · {warning}")
-        record(job, spec, fetched, fetched.files, request_settings(msg))
-        registry.finish(job, fetched.files)
-        mac.notify("GRABBR", f"Saved {os.path.basename(fetched.files[0])}")
+        if spec.processed:
+            raw_dir = paths.tmp_dir() / job.id / "raw"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            suffix = " ".join(p for p in (clip_suffix(spec.clip) if spec.clip else "", spec.audio_fx.suffix()) if p)
+            fetched = fetch_media(job, spec, str(raw_dir), registry, span=(0.0, DOWNLOAD_SHARE), suffix=suffix)
+            files = process_fetched_audio(job, spec, fetched, dest, registry)
+        else:
+            fetched = fetch_media(job, spec, dest, registry)
+            files = fetched.files
+            warning = verify_clip(files[0], spec)
+            if warning:
+                registry.update_meta(job, detail=f"{job.detail} · {warning}")
+        record(job, spec, fetched, files, request_settings(msg))
+        registry.finish(job, files)
+        mac.notify("GRABBR", f"Saved {os.path.basename(files[0])}")
     except BaseException as exc:  # noqa: BLE001 - every failure must reach the panel
         fail_or_cancel(job, registry, exc)
         if not isinstance(exc, Exception):

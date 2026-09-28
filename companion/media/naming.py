@@ -58,7 +58,8 @@ def build_basename(uploader: object, title: object, video_id: object, suffix: st
     who = sanitize_component(uploader)
     what = sanitize_component(title) or "untitled"
     extra = sanitize_component(suffix)
-    head = f"{who} - {what}" if who else what
+    # "Rick Astley" + "Rick Astley - Never Gonna…" shouldn't say the name twice
+    head = f"{who} - {what}" if who and not what.casefold().startswith(who.casefold()) else what
     tail = (f" [{vid}]" if vid else "") + (f" {extra}" if extra else "")
     budget = MAX_NAME_BYTES - RESERVED_BYTES - len(tail.encode("utf-8"))
     return truncate_utf8(head, max(budget, 16)) + tail

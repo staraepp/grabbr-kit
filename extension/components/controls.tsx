@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useId, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 import styles from './controls.module.css';
 import { SPRING_PRESS, SPRING_TAB } from './motion';
 
@@ -214,6 +214,105 @@ export function Switch({
         onClick={() => onChange(!checked)}
       >
         <motion.span className={styles.knob} layout transition={SPRING_PRESS} />
+      </button>
+    </div>
+  );
+}
+
+// ---------- Slider ----------
+/** Native range input (keyboard, screen readers and touch for free) with a gradient fill. */
+export function Slider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  format,
+  tone = 'blue',
+  detent,
+  disabled,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (v: number) => void;
+  format: (v: number) => string;
+  tone?: 'blue' | 'warm';
+  /** a value to draw a tick at (e.g. 1.0× on the speed slider) */
+  detent?: number;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const pct = ((value - min) / (max - min)) * 100;
+  const detentPct = detent !== undefined ? ((detent - min) / (max - min)) * 100 : null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-baseline justify-between">
+        <label htmlFor={id} className="text-[13.5px] font-medium text-ink">
+          {label}
+        </label>
+        <output htmlFor={id} className={`num text-[12.5px] font-semibold ${tone === 'warm' ? 'text-warm-text' : 'text-blue-text'}`}>
+          {format(value)}
+        </output>
+      </div>
+      <div className={styles.sliderWrap}>
+        {detentPct !== null ? <span className={styles.detent} style={{ left: `${detentPct}%` }} aria-hidden="true" /> : null}
+        <input
+          id={id}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          disabled={disabled}
+          aria-valuetext={format(value)}
+          className={`${styles.slider} ${tone === 'warm' ? styles.sliderWarm : ''}`}
+          style={{ '--fill': `${pct}%` } as CSSProperties}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---------- Stepper ----------
+export function Stepper({
+  label,
+  short,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  format,
+}: {
+  label: string;
+  /** visible label; `label` is the accessible name */
+  short: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (v: number) => void;
+  format: (v: number) => string;
+}) {
+  const set = (v: number) => onChange(Math.min(max, Math.max(min, Number(v.toFixed(3)))));
+  return (
+    <div role="group" aria-label={label} className={styles.stepper}>
+      <span className="text-[11.5px] font-medium text-ink-2" aria-hidden="true">
+        {short}
+      </span>
+      <output className="num min-w-[34px] text-center text-[12.5px] font-semibold text-ink" aria-live="polite">
+        {format(value)}
+      </output>
+      <button type="button" className={styles.stepButton} aria-label={`${label}: shorter`} disabled={value <= min} onClick={() => set(value - step)}>
+        −
+      </button>
+      <button type="button" className={styles.stepButton} aria-label={`${label}: longer`} disabled={value >= max} onClick={() => set(value + step)}>
+        +
       </button>
     </div>
   );

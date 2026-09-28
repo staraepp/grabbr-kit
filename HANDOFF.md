@@ -8,8 +8,8 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
 |---|---|
 | 1. Plumbing | done |
 | 2. Clip + player pill + Library | done |
-| 3. Audio tools + BPM/key | next |
-| 4. Stems + AE markers + Edit Pack | – |
+| 3. Audio tools + BPM/key | done |
+| 4. Stems + AE markers + Edit Pack | next |
 | 5. Upscale | – |
 | 6. Liquid glass + goo + live upscale | – |
 
@@ -58,9 +58,42 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - `scripts/tiktok-smoke.mjs`: the pill mounts on TikTok, and `player:get` returns t/duration
   - screenshots in `docs/screens/p2-*.png`
 
+## Phase 3: what exists
+
+- **Audio chain** (`companion/media/audiofx.py` pure + `audiochain.py` runner)
+  - order: trim silence → speed → reverb → fades → loudnorm 2-pass → 48 kHz
+  - trimming uses `silencedetect` + `atrim` rather than the `areverse` trick. It streams, so it's safe for long files, and it keeps pauses mid-song.
+  - reverb: pedalboard in 2 s blocks, and the tail rings out
+  - every step is a cancelable ffmpeg `Popen` with `-progress`
+  - progress: download is 0–55 %, the chain 55–100 %
+- **Audio tab** (per the mockup)
+  - Normalize + 48 kHz and Trim silence switches
+  - fade steppers (0.5 s steps)
+  - Speed slider (0.5–1.5×, tick at 1.0×) and Reverb slider (warm)
+  - a "Slowed + reverb" badge (click resets both)
+  - Pitch lock, which shows the semitone drop when it's off
+  - defaults: normalize + trim on, fades 0, speed 1, reverb 0
+- **BPM + key** (`companion/analysis/bpmkey.py`)
+  - librosa beat_track; BPM comes from the tracked beats, not the quantized tempogram bin
+  - key: Krumhansl-Kessler profiles on HPSS-harmonic chroma over a 4-minute window
+  - runs automatically after probe for videos ≤ 20 min, on a single analysis worker; longer videos show a "Find BPM & key" chip
+  - cached in `~/.grabbr/cache/<platform>-<id>/analysis.json`
+  - chips on the now-playing card; beats drive the Clip waveform ticks (thinned to powers of two) and Snap to beat
+- **Verified**
+  - Never Gonna Give You Up comes out as 113.6 BPM, G♯ major (= A♭ major, which is correct)
+  - slowed 0.85× + reverb 30% → WAV 24-bit 48 kHz, **−14.0 LUFS**, true peak −1.0 dBFS, 249.0 s
+  - clip WAV 0:30–0:40 → 10.000 s, 48 kHz, −13.9 LUFS
+  - cancel mid-chain leaves `~/.grabbr/tmp` empty
+  - `install.sh` lipo-checks all 262 native libraries in the venv (all arm64)
+- Screenshots: `docs/screens/p3-*.png`.
+
 ## Known issues / notes
 
-- **Snap to beat** is visible but disabled until Phase 3 provides beat times (`App.tsx` passes `beats={[]}`).
+- **loudnorm fallback:** when reverb pushes float peaks above 0 dBFS, loudnorm can't hit −1 dBTP with linear gain and falls back to its dynamic mode. The log line `audio chain … normalization: dynamic` records this. The integrated result is still −14.0 LUFS. Target LRA 11 keeps the gain nearly constant for music.
+- **BPM** can be half or double the true tempo (the classic tempo-octave miss). The chip tooltip says so.
+- **Key** can confuse relative major and minor. The runner-up is in the tooltip.
+- **Downbeats** are empty until Phase 4 (beat_this).
+
 - **The pill** only appears while the pointer is over the player, mirroring YouTube's own controls.
 - **TikTok** overlays a login modal for logged-out users. The pill still mounts underneath.
 

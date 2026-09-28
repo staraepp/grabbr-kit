@@ -19,6 +19,8 @@ const TIMEOUTS: Partial<Record<HostRequest['type'], number>> = {
   pick_folder: 15 * 60_000,
   probe: 120_000,
   update_ytdlp: 60_000,
+  waveform: 240_000,
+  analyze: 600_000, // queued behind other analyses on the companion's single analysis worker
 };
 const DEFAULT_TIMEOUT = 30_000;
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000];

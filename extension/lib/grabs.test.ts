@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildQuickRequest, pillInfo, quickDest } from './grabs';
+import { DEFAULT_AUDIO } from './protocol';
 import { DEFAULT_PREFS, type LastGrab } from './settings';
 
 const last: LastGrab = {
   mode: 'audio',
   video: { quality: '720', format: 'mp4_h264' },
-  audio: { format: 'mp3' },
+  audio: { ...DEFAULT_AUDIO, format: 'mp3' },
   subs: 'off',
   subLang: null,
   subAuto: false,

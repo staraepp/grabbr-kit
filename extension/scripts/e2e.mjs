@@ -7,7 +7,7 @@
 // YouTube tab, opens the side panel page in a popup window (so it tracks the
 // YouTube tab like the real panel does) and drives it. Screenshots go to
 // ../docs/screens/. Downloads land in /tmp/grabbr-e2e.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -201,6 +201,44 @@ try {
     await panel.getByRole('option').first().waitFor({ timeout: 10000 });
     await panel.waitForTimeout(500);
     await panel.screenshot({ path: join(SHOTS, 'p2-library.png') });
+  }
+  if (scenario === 'audio') {
+    // BPM/key chips appear on their own; the audio tools run on a real grab.
+    await panel.getByText(/\d+ BPM/).waitFor({ timeout: 120000 });
+    console.log('chips:', await panel.locator('section').first().innerText());
+    await panel.getByRole('tab', { name: 'Audio' }).click();
+    const speed = panel.getByRole('slider', { name: 'Speed' });
+    await speed.focus();
+    for (let i = 0; i < 15; i++) await speed.press('ArrowLeft'); // 1.00 -> 0.85
+    const reverb = panel.getByRole('slider', { name: 'Reverb' });
+    await reverb.fill('0.3');
+    await panel.getByRole('button', { name: 'Fade out: longer' }).click();
+    await panel.getByRole('button', { name: 'Fade out: longer' }).click();
+    console.log('sliders:', await speed.inputValue(), await reverb.inputValue());
+    await panel.getByText('Slowed + reverb').waitFor();
+    await panel.waitForTimeout(400);
+    await panel.screenshot({ path: join(SHOTS, 'p3-audio.png'), fullPage: true });
+
+    const known = (await newestJob())?.id;
+    await panel.getByRole('button', { name: /Grab audio/ }).click();
+    const job = await waitForNewJob(known);
+    console.log('job detail:', job.detail);
+    const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 300000);
+    console.log('audio job', finished.status, finished.paths, finished.error);
+    if (finished.paths[0]) {
+      const probe = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,sample_rate:format=duration', '-of', 'compact', finished.paths[0]]).toString().trim();
+      const loud = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', finished.paths[0], '-af', 'ebur128=framelog=quiet', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+      console.log('ffprobe:', probe.replace(/\n/g, ' | '));
+      console.log('loudness:', loud.match(/I:\s+(-?[\d.]+) LUFS/g)?.pop());
+    }
+    await panel.getByRole('button', { name: /Queue/ }).click().catch(() => {});
+    await panel.waitForTimeout(400);
+    await panel.screenshot({ path: join(SHOTS, 'p3-audio-done.png') });
+
+    await panel.getByRole('tab', { name: 'Clip' }).click();
+    await panel.locator('canvas').first().waitFor();
+    await panel.waitForTimeout(3000);
+    await panel.screenshot({ path: join(SHOTS, 'p3-clip-beats.png') });
   }
 } finally {
   await cleanup();

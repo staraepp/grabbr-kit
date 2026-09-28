@@ -89,3 +89,11 @@ export function timecode(t: number | null | undefined): string {
   const ss = s.toFixed(2).padStart(5, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
+
+/** Smallest power-of-two stride that keeps `count` beat ticks at least `minGap` px apart across `width`. */
+export function beatStride(count: number, width: number, minGap = 8): number {
+  const fits = Math.max(1, Math.floor(width / minGap));
+  let stride = 1;
+  while (count / stride > fits) stride *= 2;
+  return stride;
+}

@@ -16,12 +16,39 @@ export type VideoFormat = 'mp4_h264' | 'best';
 export type AudioFormat = 'wav' | 'mp3' | 'm4a';
 export type SubsMode = 'off' | 'srt' | 'embed';
 
+/** Audio tools, applied in this order: trim silence -> speed -> reverb -> fades -> −14 LUFS + 48 kHz. */
+export interface AudioOptions {
+  format: AudioFormat;
+  normalize: boolean;
+  trimSilence: boolean;
+  /** seconds, 0..10 */
+  fadeIn: number;
+  fadeOut: number;
+  /** 0.5..1.5 */
+  speed: number;
+  /** 0..1 */
+  reverb: number;
+  /** on = atempo (same pitch); off = the classic slowed pitch drop */
+  pitchLock: boolean;
+}
+
+export const DEFAULT_AUDIO: AudioOptions = {
+  format: 'wav',
+  normalize: true,
+  trimSilence: true,
+  fadeIn: 0,
+  fadeOut: 0,
+  speed: 1,
+  reverb: 0,
+  pitchLock: false,
+};
+
 export interface DownloadOptions {
   url: string;
   dest: string;
   mode: Mode;
   video: { quality: VideoQuality; format: VideoFormat };
-  audio: { format: AudioFormat };
+  audio: AudioOptions;
   subs: SubsMode;
   subLang: string | null;
   subAuto: boolean;
@@ -61,6 +88,18 @@ export interface WaveformData {
   peaks: number[];
 }
 
+export interface AnalysisData {
+  bpm: number | null;
+  /** e.g. "F# minor" */
+  key: string | null;
+  altKey: string | null;
+  confidence: number | null;
+  /** beat times in seconds (first `seconds` of the video) */
+  beats: number[];
+  downbeats: number[];
+  seconds: number;
+}
+
 export type HostRequest =
   | { type: 'hello' }
   | { type: 'probe'; url: string }
@@ -74,7 +113,8 @@ export type HostRequest =
   | { type: 'notify'; title: string; message: string }
   | { type: 'waveform'; url: string }
   | { type: 'library_query'; q: string; filter: LibraryFilter; offset: number }
-  | { type: 'library_delete'; itemId: number };
+  | { type: 'library_delete'; itemId: number }
+  | { type: 'analyze'; url: string };
 
 export type HostRequestType = HostRequest['type'];
 
@@ -90,6 +130,10 @@ export interface Capabilities {
   ffmpeg: ToolInfo | null;
   deno: ToolInfo | null;
   topaz: { detected: boolean; app: string | null };
+  /** librosa installed (BPM/key) */
+  analysis?: boolean;
+  /** pedalboard installed (reverb) */
+  reverb?: boolean;
   executable: string;
 }
 
@@ -144,6 +188,7 @@ export interface ResultDataMap {
   waveform: WaveformData;
   library_query: { items: LibraryItem[]; total: number; offset: number };
   library_delete: Record<string, never>;
+  analyze: AnalysisData;
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted';

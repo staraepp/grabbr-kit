@@ -3,7 +3,7 @@
  * (keyboard + touch), the video's playhead, and beat ticks when known.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { clamp, snapToFrame, timecode, type ClipMarks } from '@/lib/clip';
+import { beatStride, clamp, snapToFrame, timecode, type ClipMarks } from '@/lib/clip';
 import styles from './waveform.module.css';
 
 const HEIGHT = 92;
@@ -171,7 +171,8 @@ export function Waveform({ peaks, duration, marks, playhead, beats, downbeats = 
     ) : null;
 
   const visibleBeats = beats.filter((b) => b >= view.start && b <= view.end);
-  const tickEvery = Math.max(1, Math.ceil(visibleBeats.length / Math.max(1, width / 6)));
+  // Thin to every 2nd/4th/8th/16th… beat so ticks stay ≥ 8 px apart and land on bars/phrases.
+  const tickEvery = beatStride(visibleBeats.length, width);
   const downSet = new Set(downbeats.map((d) => d.toFixed(2)));
 
   return (

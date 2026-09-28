@@ -1,4 +1,5 @@
 /** Build download requests for quick grabs (⌥⇧Y, player pill). Pure. */
+import { audioShortLabel } from './audio';
 import { clipLength, rangeForExport, type ClipMarks } from './clip';
 import type { PillInfo } from './player';
 import type { DownloadOptions } from './protocol';
@@ -17,7 +18,7 @@ export function videoLabel(prefs: GrabPrefs): string {
 }
 
 export function audioLabel(prefs: GrabPrefs): string {
-  return { wav: 'WAV', mp3: 'MP3 320', m4a: 'M4A' }[prefs.audio.format];
+  return audioShortLabel(prefs.audio);
 }
 
 export function buildQuickRequest(
@@ -38,7 +39,7 @@ export function buildQuickRequest(
       const range = rangeForExport(marks, opts.fps ?? 0, opts.duration ?? null); // fps unknown -> exact times
       if (!range) return { error: 'Set In and Out first (⌥⇧I / ⌥⇧O).' };
       return prefs.clipOutput === 'wav'
-        ? { ...base, mode: 'audio', audio: { format: 'wav' }, range }
+        ? { ...base, mode: 'audio', audio: { ...prefs.audio, format: 'wav' }, range } // the companion only normalizes clip audio
         : { ...base, mode: 'video', range };
     }
   }
@@ -48,7 +49,7 @@ export function pillInfo(last: LastGrab | null, prefs: GrabPrefs, marks: ClipMar
   return {
     last: last ? describeGrab(last) : null,
     video: videoLabel(prefs),
-    audio: prefs.audio.format === 'wav' ? 'WAV 48k' : audioLabel(prefs),
+    audio: audioLabel(prefs),
     clip: marks,
     clipLength: clipLength(marks),
     canGrab: quickDest(last, prefs) !== null,

@@ -3,6 +3,7 @@ import pytest
 from media.formats import InvalidRequest, download_options, parse_download_request
 
 URL = "https://youtu.be/jNQXAC9IVRw"
+PLAIN = {"normalize": False, "trimSilence": False}  # every audio tool off
 
 
 def spec(**kw):
@@ -33,8 +34,8 @@ def test_video_best_codec_best_quality():
 
 
 @pytest.mark.parametrize("fmt,quality", [("wav", None), ("mp3", "320"), ("m4a", None)])
-def test_audio_formats(fmt, quality):
-    o = opts(spec(mode="audio", audio={"format": fmt}))
+def test_audio_formats_without_tools_use_ytdlp_conversion(fmt, quality):
+    o = opts(spec(mode="audio", audio={"format": fmt, **PLAIN}))
     pp = o["postprocessors"][-1]
     assert pp["key"] == "FFmpegExtractAudio"
     assert pp["preferredcodec"] == fmt
@@ -81,7 +82,29 @@ def test_invalid_requests(bad):
 
 def test_describe():
     assert spec(video={"quality": "1080"}).describe() == "MP4 H.264 · 1080p"
-    assert spec(mode="audio", audio={"format": "mp3"}).describe() == "MP3 320"
+    assert spec(mode="audio", audio={"format": "mp3", **PLAIN}).describe() == "MP3 320"
+    assert spec(mode="audio", audio={"format": "wav"}).describe() == "WAV · −14 LUFS"
+    slowed = spec(mode="audio", audio={"format": "wav", "speed": 0.85, "reverb": 0.35})
+    assert slowed.describe() == "WAV · 0.85× · reverb 35% · −14 LUFS"
+
+
+def test_audio_tools_default_on_and_download_raw():
+    s = spec(mode="audio", audio={"format": "wav"})
+    assert s.processed and s.audio_fx.normalize and s.audio_fx.trim_silence
+    o = opts(s)
+    assert o["format"] == "bestaudio/best"
+    assert "postprocessors" not in o and "final_ext" not in o
+
+
+def test_video_ignores_audio_tools():
+    s = spec(audio={"format": "wav", "speed": 0.8, "reverb": 0.5})
+    assert not s.processed
+
+
+@pytest.mark.parametrize("audio", [{"speed": 0.3}, {"speed": 2}, {"reverb": 1.5}, {"fadeIn": -1}, {"fadeOut": 60}, {"speed": "fast"}, {"speed": True}])
+def test_audio_tools_are_validated(audio):
+    with pytest.raises(InvalidRequest):
+        spec(mode="audio", audio={"format": "wav", **audio})
 
 
 def test_invalid_request_is_value_error():
@@ -99,11 +122,21 @@ def test_clip_video_is_reencoded_h264_frame_accurate():
 
 
 def test_clip_audio_cuts_lossless_then_converts():
-    o = opts(spec(mode="audio", audio={"format": "wav"}, range={"start": 1, "end": 3}))
+    o = opts(spec(mode="audio", audio={"format": "wav", **PLAIN}, range={"start": 1, "end": 3}))
     assert o["external_downloader_args"]["ffmpeg_o"] == ["-vn", "-c:a", "alac"]
     assert o["postprocessors"][-1]["preferredcodec"] == "wav"
     assert "format_sort" not in o
 
 
 def test_clip_describe():
-    assert spec(range={"start": 0, "end": 24.4}, mode="audio").describe() == "Clip 24.4s · WAV"
+    assert spec(range={"start": 0, "end": 24.4}, mode="audio", audio=PLAIN).describe() == "Clip 24.4s · WAV"
+
+
+def test_clip_audio_only_gets_loudness():
+    s = spec(range={"start": 0, "end": 24.4}, mode="audio", audio={"format": "wav", "speed": 0.8, "reverb": 0.4, "fadeIn": 1})
+    fx = s.audio_fx
+    assert fx.normalize and not fx.trim_silence and fx.speed == 1 and fx.reverb == 0 and fx.fade_in == 0
+    assert s.describe() == "Clip 24.4s · WAV · −14 LUFS"
+    o = opts(s)
+    assert o["external_downloader_args"]["ffmpeg_o"] == ["-vn", "-c:a", "alac"]
+    assert "postprocessors" not in o

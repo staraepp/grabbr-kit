@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
+from media.audiofx import AudioFx, InvalidAudioFx, parse_audio_fx
 from media.ranges import ClipRange, parse_range
 from security import SupportedUrl, require_supported_url
 
@@ -37,11 +38,27 @@ class DownloadSpec:
     sub_lang: str | None
     sub_auto: bool
     clip: ClipRange | None = None
+    fx: AudioFx = AudioFx(normalize=False, trim_silence=False)
+
+    @property
+    def audio_fx(self) -> AudioFx:
+        """The audio tools that actually run: none for video, loudness only for clips."""
+        if self.mode != "audio":
+            return self.fx.neutral()
+        return self.fx.for_clip() if self.clip else self.fx
+
+    @property
+    def processed(self) -> bool:
+        """True when the audio goes through our own chain (media/audiochain.py) after download."""
+        return self.audio_fx.active
 
     def describe(self) -> str:
-        """Short label for the queue row, e.g. 'MP4 · 1080p', 'WAV' or 'Clip 24.4s · WAV'."""
+        """Short label for the queue row, e.g. 'MP4 · 1080p', 'WAV · 0.85× · reverb 35%' or 'Clip 24.4s · WAV'."""
         if self.mode == "audio":
             label = {"wav": "WAV", "mp3": "MP3 320", "m4a": "M4A"}[self.audio_format]
+            extra = self.audio_fx.label()
+            if extra:
+                label = f"{label} · {extra}"
         else:
             q = "Best" if self.quality == "best" else f"{self.quality}p"
             fmt = "MP4 H.264" if self.video_format == "mp4_h264" or self.clip else "Best codec"
@@ -80,6 +97,11 @@ def parse_download_request(msg: dict[str, Any]) -> DownloadSpec:
     else:
         sub_lang = None
 
+    try:
+        fx = parse_audio_fx(audio)
+    except InvalidAudioFx as exc:
+        raise InvalidRequest(str(exc)) from exc
+
     return DownloadSpec(
         url=url,
         mode=cast(Mode, mode),
@@ -90,6 +112,7 @@ def parse_download_request(msg: dict[str, Any]) -> DownloadSpec:
         sub_lang=sub_lang,
         sub_auto=bool(msg.get("subAuto")),
         clip=clip,
+        fx=fx,
     )
 
 
@@ -125,6 +148,9 @@ def download_options(spec: DownloadSpec, *, dest: str, tmp: str, ffmpeg: str | N
         else:
             opts["format_sort"] = [res]
             opts["merge_output_format"] = "mp4/mkv"
+    elif spec.processed:
+        # Raw best audio into the temp dir; media/audiochain.py decodes, processes and encodes it.
+        opts["format"] = "bestaudio/best"
     else:
         opts["format"] = "bestaudio/best"
         if spec.audio_format == "m4a":

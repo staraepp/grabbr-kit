@@ -164,6 +164,13 @@ export function ClipMode({ bridge, url, tabId, probe, wave, playhead, marks: sav
             ]}
             onChange={(clipOutput) => onPrefs((p) => ({ ...p, clipOutput }))}
           />
+          {prefs.clipOutput === 'wav' ? (
+            <p className="px-1 text-[11.5px] text-ink-2">
+              {prefs.audio.normalize
+                ? '−14 LUFS, 48 kHz. Speed, reverb and trim are skipped so it lines up with the video.'
+                : 'Original level (Normalize is off in the Audio tab).'}
+            </p>
+          ) : null}
         </section>
       </LiquidGlass>
     </div>

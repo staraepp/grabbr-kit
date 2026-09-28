@@ -60,6 +60,8 @@ class Host:
         self.registry = JobRegistry(self.send, paths.jobs_file())
         self.requests = ThreadPoolExecutor(max_workers=4, thread_name_prefix="req")
         self.jobs = ThreadPoolExecutor(max_workers=MAX_PARALLEL_JOBS, thread_name_prefix="job")
+        # CPU-heavy analysis gets one worker of its own so it never starves probes
+        self.analysis = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analysis")
         self._handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
             "hello": self.on_hello,
             "probe": self.on_probe,
@@ -74,6 +76,7 @@ class Host:
             "waveform": self.on_waveform,
             "library_query": self.on_library_query,
             "library_delete": self.on_library_delete,
+            "analyze": self.on_analyze,
         }
         # handlers that may block (network, dialogs) run on the request pool
         self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify", "waveform", "library_query", "library_delete"}
@@ -112,7 +115,9 @@ class Host:
                 text = clean_message(str(exc)) or exc.__class__.__name__
                 self.send(result_err(req_id, text, hint_for(text)))
 
-        if kind in self._slow:
+        if kind == "analyze":
+            self.analysis.submit(run)
+        elif kind in self._slow:
             self.requests.submit(run)
         else:
             run()
@@ -175,6 +180,12 @@ class Host:
 
         return waveform(require_supported_url(msg.get("url")))
 
+    def on_analyze(self, msg: dict[str, Any]) -> dict[str, Any]:
+        from analysis.cache import analyze
+        from security import require_supported_url
+
+        return analyze(require_supported_url(msg.get("url")))
+
     def on_library_query(self, msg: dict[str, Any]) -> dict[str, Any]:
         q = msg.get("q") if isinstance(msg.get("q"), str) else ""
         filt = msg.get("filter") if isinstance(msg.get("filter"), str) else "all"
@@ -234,6 +245,7 @@ class Host:
         self.registry.cancel_all()
         self.jobs.shutdown(wait=False, cancel_futures=True)
         self.requests.shutdown(wait=False, cancel_futures=True)
+        self.analysis.shutdown(wait=False, cancel_futures=True)
         # give workers a moment to delete temp files, then leave
         deadline = threading.Timer(8.0, lambda: os._exit(0))
         deadline.daemon = True

@@ -34,7 +34,8 @@ companion/            Python 3.12 native messaging host (runs from ~/.grabbr/hos
   grabbr_host.py      framing, dispatch, worker threads
   jobs/               registry (jobs.json), download, update, errors (hints)
   media/              probe, formats (yt-dlp options), ranges (clips), preview (waveform), thumbs, ffprobe, naming, tools
-  analysis/           per-video analysis cache (BPM/key/beats)
+  analysis/           BPM/key/beats (librosa) + per-video cache
+  media/audiofx.py    audio tool settings -> ffmpeg filters (pure); audiochain.py runs them
   library.py          SQLite history (~/.grabbr/library.db)
   security.py folders.py mac.py protocol.py
   tests/              pytest
@@ -52,6 +53,8 @@ E2E_QUALITY=best E2E_FORMAT=best E2E_URL=https://www.youtube.com/watch?v=aqz-KE-
   node scripts/e2e.mjs close-panel                              # job survives closing the panel
 E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ node scripts/e2e.mjs clip   # 0:10-0:20 clip, frame-exact
 node scripts/tiktok-smoke.mjs                                   # pill + playhead on TikTok
+E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs audio  # BPM/key chips + slowed/reverb WAV at −14 LUFS
+~/.grabbr/venv/bin/python scripts/drive_host.py analyze URL      # BPM / key / beats as JSON
 ~/.grabbr/venv/bin/python scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio
 ```
 

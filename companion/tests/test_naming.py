@@ -42,3 +42,8 @@ def test_long_multibyte_title_is_truncated_on_char_boundary():
     assert name.endswith(" [jNQXAC9IVRw]")
     assert len(name.encode("utf-8")) <= MAX_NAME_BYTES - RESERVED_BYTES
     name.encode("utf-8").decode("utf-8")  # still valid UTF-8
+
+
+def test_uploader_not_repeated_when_title_starts_with_it():
+    assert build_basename("Rick Astley", "Rick Astley - Never Gonna Give You Up", "dQw4w9WgXcQ") == "Rick Astley - Never Gonna Give You Up [dQw4w9WgXcQ]"
+    assert build_basename("rick astley", "Rick Astley - Song", "x") == "Rick Astley - Song [x]"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipLength, markIn, markOut, nudge, rangeForExport, snapToBeat, snapToFrame, timecode } from './clip';
+import { beatStride, clipLength, markIn, markOut, nudge, rangeForExport, snapToBeat, snapToFrame, timecode } from './clip';
 
 describe('snapToFrame', () => {
   it('snaps to integer and fractional frame rates', () => {
@@ -64,5 +64,13 @@ describe('timecode', () => {
     expect(timecode(48.2)).toBe('0:48.20');
     expect(timecode(3723.4)).toBe('1:02:03.40');
     expect(timecode(null)).toBe('–:––.––');
+  });
+});
+
+describe('beatStride', () => {
+  it('thins beats to powers of two', () => {
+    expect(beatStride(20, 345)).toBe(1);
+    expect(beatStride(400, 345)).toBe(16);
+    expect(beatStride(60, 345)).toBe(2);
   });
 });

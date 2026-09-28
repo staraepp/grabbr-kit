@@ -76,6 +76,14 @@ fi
   -r "$REPO/companion/requirements.txt" -r "$REPO/companion/requirements-dev.txt"
 [[ "$("$VENV/bin/python" -c 'import platform; print(platform.machine())')" == "arm64" ]] || fail "venv Python isn't running as arm64"
 ok "yt-dlp $("$VENV/bin/python" -c 'from yt_dlp.version import __version__ as v; print(v)'), python $("$VENV/bin/python" -c 'import platform; print(platform.python_version())') (arm64)"
+# Every compiled extension in the venv (numpy, numba, pedalboard, soundfile…) must be arm64 too.
+non_arm=()
+while IFS= read -r -d '' lib; do
+  [[ " $(lipo -archs "$lib" 2>/dev/null) " == *" arm64 "* ]] || non_arm+=("$lib")
+done < <(find "$VENV/lib" \( -name '*.so' -o -name '*.dylib' \) -print0)
+(( ${#non_arm} == 0 )) || fail "not arm64: ${non_arm[*]}"
+ok "all native libraries in the venv are arm64"
+ok "audio tools: librosa $("$VENV/bin/python" -c 'import librosa; print(librosa.__version__)'), pedalboard $("$VENV/bin/python" -c 'import pedalboard; print(pedalboard.__version__)')"
 
 step "Companion code ($MODE)"
 HOST_DIR="$GRABBR_HOME/host"

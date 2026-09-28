@@ -6,6 +6,8 @@ Examples:
   scripts/drive_host.py probe https://youtu.be/jNQXAC9IVRw
   scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio --audio wav
   scripts/drive_host.py download URL --dest DIR --cancel-after 1.5
+  scripts/drive_host.py download URL --dest DIR --mode audio --speed 0.85 --reverb 0.35 --fade-out 1
+  scripts/drive_host.py analyze URL
 
 `--dest` is added to the host's picked-folder allowlist first (the real
 extension only gets there through the macOS picker). Use GRABBR_HOME to run
@@ -67,6 +69,13 @@ def main() -> int:
     ap.add_argument("--sub-lang")
     ap.add_argument("--start", type=float)
     ap.add_argument("--end", type=float)
+    ap.add_argument("--no-normalize", action="store_true")
+    ap.add_argument("--no-trim", action="store_true")
+    ap.add_argument("--fade-in", type=float, default=0.0)
+    ap.add_argument("--fade-out", type=float, default=0.0)
+    ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--reverb", type=float, default=0.0)
+    ap.add_argument("--pitch-lock", action="store_true")
     ap.add_argument("--cancel-after", type=float)
     ap.add_argument("--timeout", type=float, default=600)
     args = ap.parse_args()
@@ -88,7 +97,11 @@ def main() -> int:
         msg.update({
             "dest": dest, "mode": args.mode, "subs": args.subs, "subLang": args.sub_lang,
             "range": {"start": args.start, "end": args.end} if args.start is not None else None,
-            "video": {"quality": args.quality, "format": args.vformat}, "audio": {"format": args.audio},
+            "video": {"quality": args.quality, "format": args.vformat}, "audio": {
+                "format": args.audio, "normalize": not args.no_normalize, "trimSilence": not args.no_trim,
+                "fadeIn": args.fade_in, "fadeOut": args.fade_out, "speed": args.speed, "reverb": args.reverb,
+                "pitchLock": args.pitch_lock,
+            },
         })
     send(proc, msg)
 

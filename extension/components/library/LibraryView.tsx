@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RequestError, type Bridge } from '@/lib/bridge';
+import { formatBpm, formatKey } from '@/lib/audio';
 import { fileName } from '@/lib/format';
 import type { LibraryFilter, LibraryItem } from '@/lib/protocol';
 import { IconButton, QuietButton } from '../controls';
@@ -37,9 +38,8 @@ export function dayLabel(epochSeconds: number, now = new Date()): string {
 }
 
 function subline(item: LibraryItem): string {
-  const parts = [item.detail];
-  if (item.bpm) parts.push(`${Math.round(item.bpm)} BPM`);
-  if (item.key) parts.push(item.key);
+  const parts: (string | null)[] = [item.detail];
+  parts.push(formatBpm(item.bpm), formatKey(item.key));
   return parts.filter(Boolean).join(' · ');
 }
 

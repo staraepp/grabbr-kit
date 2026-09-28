@@ -21,7 +21,7 @@ Every request has a string `id`. The reply is a `result` frame that echoes that 
 | `hello` | – | `{hostVersion, protocol, capabilities, recents, jobs, logsDir}` |
 | `probe` | `url` | `{url, platform, id, title, uploader, duration, thumbnail (data URL or null), thumbnailUrl, chapters[], subtitles[{lang,label,auto}], defaultSubtitle, resolutions[], isLive}` |
 | `pick_folder` | – | `{path or null (cancelled), recents}` |
-| `download` | `url, dest, mode (video or audio), video{quality,format}, audio{format}, subs (off, srt or embed), subLang, subAuto, range ({start,end} seconds or null), title?` | `{jobId, recents}`. With a `range`, video clips are re-encoded to H.264 CRF 16 / AAC 320k 48 kHz and audio clips to WAV (ALAC intermediate). The output is checked with ffprobe to be within one frame of the requested length. |
+| `download` | `url, dest, mode (video or audio), video{quality,format}, audio{format, normalize, trimSilence, fadeIn, fadeOut, speed, reverb, pitchLock}, subs (off, srt or embed), subLang, subAuto, range ({start,end} seconds or null), title?` | `{jobId, recents}`. With a `range`, video clips are re-encoded to H.264 CRF 16 / AAC 320k 48 kHz and audio clips to WAV (ALAC intermediate). The output is checked with ffprobe to be within one frame of the requested length. |
 | `cancel` | `jobId` | `{cancelled}` |
 | `reveal` | `path` | `{}`. Only for paths produced by finished jobs or recorded in the library. |
 | `open_logs` | – | `{}` |
@@ -31,6 +31,7 @@ Every request has a string `id`. The reply is a `result` frame that echoes that 
 | `waveform` | `url` | `{duration, peaks[1600] (0..255)}`. Downloads the smallest audio once into `~/.grabbr/cache/<platform>-<id>/` and caches the peaks. |
 | `library_query` | `q, filter (all, video, audio, clips or packs), offset` | `{items: LibraryItem[], total, offset}`. Pages of 40, newest first. `q` matches title, uploader and key, and a number also matches BPM ±2. Thumbnails are inlined (≤ 24 KB each). |
 | `library_delete` | `itemId` | `{}`. Forgets the row and never touches files. |
+| `analyze` | `url` | `{bpm, key ("F# minor"), altKey, confidence, beats[], downbeats[] (Phase 4), seconds}`. Runs librosa on the cached preview audio (the first 20 min at most) and caches the result per video in `analysis.json`. It runs on a single dedicated worker and back-fills BPM/key on library rows. |
 
 Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}}`. The `hint` is a one-line fix the user can act on (see `companion/jobs/errors.py`).
 
@@ -46,6 +47,22 @@ Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}
 | `notice` | `code, message` | e.g. `restarting` after a yt-dlp update |
 
 `JobSnapshot = {id, kind, title, detail, url, status (queued, running, done, error, cancelled or interrupted), stage, percent, eta, paths, error, createdAt, finishedAt}`. Jobs persist to `~/.grabbr/jobs.json` (the last 50). Jobs that were running when the host died load back as `interrupted`.
+
+### Audio tools (`download.audio`, audio mode only)
+
+| field | range | default | effect |
+|---|---|---|---|
+| `normalize` | bool | true | two-pass `loudnorm` to −14 LUFS / −1 dBTP, then `aresample=48000` |
+| `trimSilence` | bool | true | removes leading and trailing silence below −50 dB (`silencedetect` → `atrim`); pauses mid-song stay |
+| `fadeIn`, `fadeOut` | 0–10 s | 0 | `afade`; the two never overlap |
+| `speed` | 0.5–1.5 | 1 | `pitchLock` on: `atempo`. Off: `asetrate`+`aresample` (the classic slowed pitch drop) |
+| `reverb` | 0–1 | 0 | pedalboard Reverb, processed in blocks; the tail rings out (up to 8 s) instead of being cut |
+
+- **Order:** trim → speed → reverb → fades → loudnorm (measured with the fades in place) → encode.
+- **Encoding:** intermediates are 32-bit float WAV in `~/.grabbr/tmp/<job>/fx`. Output is WAV 24-bit, MP3 320k or AAC 320k.
+- **When the chain runs:** if any tool is active, yt-dlp downloads the raw best audio into temp and `media/audiochain.py` produces the file. With every tool off, the Phase 1 path is used, so M4A is a straight copy.
+- **Clips:** clip audio (`range` set) only gets `normalize`, so it stays in sync with the clip video.
+- **Filenames:** they gain `(slowed 0.85x + reverb 35%)` so a processed version never overwrites the plain one.
 
 `LibraryItem = {id, jobId, kind (video, audio, clip, pack, stems, markers or upscale), media, title, uploader, url, videoId, platform, paths[], exists[], bpm, key, detail, settings (the request minus dest, for Re-export), createdAt, thumbnail}`. The library lives in `~/.grabbr/library.db` (SQLite).
 

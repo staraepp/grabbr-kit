@@ -71,6 +71,12 @@ def ytdlp_version() -> str:
     return __version__
 
 
+def _importable(module: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(module) is not None
+
+
 def capabilities() -> dict[str, object]:
     tools = tool_paths()
     versions = _versions()
@@ -81,5 +87,7 @@ def capabilities() -> dict[str, object]:
         "ffmpeg": {"path": tools.ffmpeg, "version": versions["ffmpeg"]} if tools.ffmpeg else None,
         "deno": {"path": tools.deno, "version": versions["deno"]} if tools.deno else None,
         "topaz": detect_topaz(),
+        "analysis": _importable("librosa"),
+        "reverb": _importable("pedalboard") and _importable("soundfile"),
         "executable": sys.executable,
     }

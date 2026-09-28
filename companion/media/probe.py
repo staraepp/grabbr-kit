@@ -8,6 +8,7 @@ from typing import Any
 
 import yt_dlp
 
+from media import thumbs
 from media.formats import base_options
 from media.tools import tool_paths
 from security import SupportedUrl, require_supported_url
@@ -65,14 +66,24 @@ def resolutions(info: dict[str, Any]) -> list[int]:
     return sorted(out)
 
 
+def best_fps(info: dict[str, Any]) -> float:
+    """Frame rate of the best video stream (for ±1 frame nudges). 30 when unknown."""
+    fps = [f.get("fps") for f in info.get("formats") or [] if f.get("vcodec") not in (None, "none")]
+    fps = [float(x) for x in fps if isinstance(x, (int, float)) and x > 0]
+    if fps:
+        return max(fps)
+    top = info.get("fps")
+    return float(top) if isinstance(top, (int, float)) and top > 0 else 30.0
+
+
 def pick_thumbnail(info: dict[str, Any]) -> str | None:
     """A thumbnail close to 640 px wide (sharp on a 2x screen without being huge)."""
-    thumbs = [t for t in info.get("thumbnails") or [] if isinstance(t.get("url"), str)]
-    sized = [t for t in thumbs if isinstance(t.get("width"), int)]
+    candidates = [t for t in info.get("thumbnails") or [] if isinstance(t.get("url"), str)]
+    sized = [t for t in candidates if isinstance(t.get("width"), int)]
     if sized:
         return min(sized, key=lambda t: abs(t["width"] - 640))["url"]
     url = info.get("thumbnail")
-    return url if isinstance(url, str) else (thumbs[-1]["url"] if thumbs else None)
+    return url if isinstance(url, str) else (candidates[-1]["url"] if candidates else None)
 
 
 def summarize(info: dict[str, Any], url: SupportedUrl) -> dict[str, Any]:
@@ -93,12 +104,14 @@ def summarize(info: dict[str, Any], url: SupportedUrl) -> dict[str, Any]:
         "subtitles": subs,
         "defaultSubtitle": default_subtitle(subs, info.get("language")),
         "resolutions": resolutions(info),
+        "fps": best_fps(info),
         "isLive": bool(info.get("is_live")),
     }
 
 
-def _fetch_thumbnail(ydl: yt_dlp.YoutubeDL, url: str) -> str | None:
-    """Fetch through yt-dlp's own networking and inline as a data URL (the panel makes no requests)."""
+def _fetch_thumbnail(ydl: yt_dlp.YoutubeDL, url: str, supported: SupportedUrl) -> str | None:
+    """Fetch through yt-dlp's own networking and inline as a data URL (the panel makes no requests).
+    Also keeps a 160 px copy for the Library."""
     try:
         with ydl.urlopen(url) as resp:
             ctype = (resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip().lower()
@@ -106,6 +119,7 @@ def _fetch_thumbnail(ydl: yt_dlp.YoutubeDL, url: str) -> str | None:
     except Exception:
         log.info("thumbnail fetch failed", exc_info=True)
         return None
+    thumbs.save_small(data, supported.platform, supported.video_id)
     if ctype not in _THUMB_TYPES or len(data) > THUMB_MAX_BYTES:
         return None
     return f"data:{ctype};base64,{base64.b64encode(data).decode('ascii')}"
@@ -123,5 +137,5 @@ def probe(raw_url: object) -> dict[str, Any]:
             raise ValueError("That link is a playlist. Open a single video.")
         summary = summarize(info, url)
         if summary["thumbnailUrl"]:
-            summary["thumbnail"] = _fetch_thumbnail(ydl, summary["thumbnailUrl"])
+            summary["thumbnail"] = _fetch_thumbnail(ydl, summary["thumbnailUrl"], url)
     return summary

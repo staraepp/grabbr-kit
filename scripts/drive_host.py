@@ -65,6 +65,8 @@ def main() -> int:
     ap.add_argument("--audio", default="wav")
     ap.add_argument("--subs", default="off")
     ap.add_argument("--sub-lang")
+    ap.add_argument("--start", type=float)
+    ap.add_argument("--end", type=float)
     ap.add_argument("--cancel-after", type=float)
     ap.add_argument("--timeout", type=float, default=600)
     args = ap.parse_args()
@@ -84,7 +86,8 @@ def main() -> int:
 
         folders.remember(dest)
         msg.update({
-            "dest": dest, "mode": args.mode, "subs": args.subs, "subLang": args.sub_lang, "range": None,
+            "dest": dest, "mode": args.mode, "subs": args.subs, "subLang": args.sub_lang,
+            "range": {"start": args.start, "end": args.end} if args.start is not None else None,
             "video": {"quality": args.quality, "format": args.vformat}, "audio": {"format": args.audio},
         })
     send(proc, msg)

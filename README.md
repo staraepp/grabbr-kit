@@ -26,14 +26,16 @@ Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** �
 
 ```
 extension/            WXT (MV3) + React 18 + TS + Tailwind (layout) + CSS modules (glass) + Motion
-  entrypoints/        background.ts (owns the native port), sidepanel/
-  components/         LiquidGlass, controls, NowPlayingCard, ModeTabs, QueueDrawer, …
-  lib/                protocol.ts, urls.ts, host.ts, bridge.ts, hooks.ts, settings.ts, format.ts
-  scripts/            e2e.mjs (Playwright + real companion), render-icons.mjs
+  entrypoints/        background.ts (owns the native port), sidepanel/, youtube.content/, tiktok.content/ (player pill)
+  components/         LiquidGlass, controls, NowPlayingCard, ModeTabs, QueueDrawer, clip/, library/, player/, …
+  lib/                protocol.ts, urls.ts, host.ts, bridge.ts, hooks.ts, settings.ts, format.ts, clip.ts, grabs.ts, content.tsx, pageplayer.ts
+  scripts/            e2e.mjs (Playwright + real companion), tiktok-smoke.mjs, render-icons.mjs
 companion/            Python 3.12 native messaging host (runs from ~/.grabbr/host)
   grabbr_host.py      framing, dispatch, worker threads
   jobs/               registry (jobs.json), download, update, errors (hints)
-  media/              probe, formats (yt-dlp options), naming, tools
+  media/              probe, formats (yt-dlp options), ranges (clips), preview (waveform), thumbs, ffprobe, naming, tools
+  analysis/           per-video analysis cache (BPM/key/beats)
+  library.py          SQLite history (~/.grabbr/library.db)
   security.py folders.py mac.py protocol.py
   tests/              pytest
 scripts/drive_host.py talk to the installed host like Chrome does
@@ -48,8 +50,20 @@ cd extension && pnpm typecheck && pnpm test           # tsc + vitest
 cd extension && pnpm build && node scripts/e2e.mjs grab        # real extension + real companion
 E2E_QUALITY=best E2E_FORMAT=best E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ \
   node scripts/e2e.mjs close-panel                              # job survives closing the panel
+E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ node scripts/e2e.mjs clip   # 0:10-0:20 clip, frame-exact
+node scripts/tiktok-smoke.mjs                                   # pill + playhead on TikTok
 ~/.grabbr/venv/bin/python scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio
 ```
+
+## Shortcuts
+
+Chrome lets you change these at `chrome://extensions/shortcuts`:
+
+| Shortcut | Action |
+|---|---|
+| ⌥⇧Y | Grab again with the last settings |
+| ⌥⇧I | Mark In at the playhead |
+| ⌥⇧O | Mark Out at the playhead |
 
 ## Privacy
 

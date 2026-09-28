@@ -1,0 +1,104 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.stage {
+  position: relative;
+  height: 92px;
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.canvas {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.region {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(111, 160, 255, 0.18), rgba(36, 88, 230, 0.1));
+}
+
+.playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: #0e1b33;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+}
+
+/* 44 px wide hit target; the visible part is the 3 px warm line + grip */
+.handle {
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  width: 44px;
+  margin-left: -22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  outline: none;
+  z-index: 2;
+}
+
+.grip {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 5px;
+  background: #ff8a3d;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 2px 6px rgba(163, 74, 12, 0.35);
+}
+
+.line {
+  width: 3px;
+  flex: 1;
+  border-radius: 2px;
+  background: #ff8a3d;
+}
+
+.handle:focus-visible .grip {
+  box-shadow:
+    0 0 0 3px rgba(36, 88, 230, 0.45),
+    0 2px 6px rgba(163, 74, 12, 0.35);
+}
+
+.beats {
+  position: relative;
+  height: 8px;
+  margin: 0 0 2px;
+}
+
+.beat {
+  position: absolute;
+  top: 2px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: rgba(255, 138, 61, 0.55);
+}
+
+.downbeat {
+  top: 1px;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  background: #ff8a3d;
+}

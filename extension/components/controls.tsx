@@ -180,3 +180,41 @@ export function ProgressBar({ percent, label }: { percent: number | null; label:
 }
 
 export { styles as controlStyles };
+
+// ---------- Switch (iOS-style) ----------
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="flex min-h-11 items-center gap-3">
+      <div className="min-w-0 flex-1">
+        <label htmlFor={id} className="block text-[13.5px] font-medium text-ink">
+          {label}
+        </label>
+        {description ? <p className="text-[11.5px] text-ink-2">{description}</p> : null}
+      </div>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        className={styles.switch}
+        onClick={() => onChange(!checked)}
+      >
+        <motion.span className={styles.knob} layout transition={SPRING_PRESS} />
+      </button>
+    </div>
+  );
+}

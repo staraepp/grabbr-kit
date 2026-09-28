@@ -1,3 +1,3 @@
 # GRABBR companion (Python 3.12, arm64). install.sh installs this into ~/.grabbr/venv.
-# Phase 1: download + probe. Later phases add librosa, pedalboard, demucs, beat-this, scenedetect.
 yt-dlp[default,curl-cffi]>=2026.8.19
+numpy>=2.1

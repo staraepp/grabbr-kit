@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { browser } from 'wxt/browser';
+import { browser, type Browser } from 'wxt/browser';
 import type { Bridge } from './bridge';
 import { RequestError } from './bridge';
-import type { ErrorInfo, ProbeData } from './protocol';
+import { PLAYER_PORT, type PlayerPortMessage, type PlayheadInfo } from './player';
+import type { ErrorInfo, ProbeData, WaveformData } from './protocol';
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type GrabPrefs } from './settings';
 import { parseSupportedUrl, type SupportedUrl } from './urls';
 
@@ -131,4 +132,76 @@ export function usePrefs(): [GrabPrefs, (update: (p: GrabPrefs) => GrabPrefs) =>
     });
   }, []);
   return [prefs, update, loaded];
+}
+
+/** Live playhead of the page's video, streamed by the content script while this panel is open. */
+export function usePlayhead(tabId: number | null): PlayheadInfo | null {
+  const [info, setInfo] = useState<PlayheadInfo | null>(null);
+  useEffect(() => {
+    setInfo(null);
+    if (tabId === null) return;
+    let port: Browser.runtime.Port | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    const connect = () => {
+      try {
+        port = browser.tabs.connect(tabId, { name: PLAYER_PORT });
+      } catch {
+        return;
+      }
+      port.onMessage.addListener((msg: PlayerPortMessage) => setInfo(msg.type === 'tick' ? msg.info : null));
+      port.onDisconnect.addListener(() => {
+        void browser.runtime.lastError; // no content script (yet): try again shortly
+        port = null;
+        if (!disposed) retry = setTimeout(connect, 1500);
+      });
+    };
+    connect();
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      port?.disconnect();
+    };
+  }, [tabId]);
+  return info;
+}
+
+const waveformCache = new Map<string, WaveformData>();
+
+export type WaveformState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'ready'; data: WaveformData }
+  | { kind: 'error'; error: ErrorInfo };
+
+export function useWaveform(bridge: Bridge, url: string | null, enabled: boolean): WaveformState {
+  const [state, setState] = useState<WaveformState>({ kind: 'idle' });
+  const requestRef = useRef(bridge.request);
+  requestRef.current = bridge.request;
+  useEffect(() => {
+    if (!url || !enabled) {
+      setState({ kind: 'idle' });
+      return;
+    }
+    const cached = waveformCache.get(url);
+    if (cached) {
+      setState({ kind: 'ready', data: cached });
+      return;
+    }
+    let stale = false;
+    setState({ kind: 'loading' });
+    requestRef.current({ type: 'waveform', url }).then(
+      (data) => {
+        waveformCache.set(url, data);
+        if (!stale) setState({ kind: 'ready', data });
+      },
+      (err: unknown) => {
+        if (!stale) setState({ kind: 'error', error: err instanceof RequestError ? err.info : { message: String(err) } });
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [url, enabled]);
+  return state;
 }

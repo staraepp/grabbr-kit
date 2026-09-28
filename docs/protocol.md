@@ -21,13 +21,16 @@ Every request has a string `id`. The reply is a `result` frame that echoes that 
 | `hello` | – | `{hostVersion, protocol, capabilities, recents, jobs, logsDir}` |
 | `probe` | `url` | `{url, platform, id, title, uploader, duration, thumbnail (data URL or null), thumbnailUrl, chapters[], subtitles[{lang,label,auto}], defaultSubtitle, resolutions[], isLive}` |
 | `pick_folder` | – | `{path or null (cancelled), recents}` |
-| `download` | `url, dest, mode (video or audio), video{quality,format}, audio{format}, subs (off, srt or embed), subLang, subAuto, range (null until Phase 2), title?` | `{jobId, recents}` |
+| `download` | `url, dest, mode (video or audio), video{quality,format}, audio{format}, subs (off, srt or embed), subLang, subAuto, range ({start,end} seconds or null), title?` | `{jobId, recents}`. With a `range`, video clips are re-encoded to H.264 CRF 16 / AAC 320k 48 kHz and audio clips to WAV (ALAC intermediate). The output is checked with ffprobe to be within one frame of the requested length. |
 | `cancel` | `jobId` | `{cancelled}` |
-| `reveal` | `path` | `{}`. Only for paths produced by finished jobs. |
+| `reveal` | `path` | `{}`. Only for paths produced by finished jobs or recorded in the library. |
 | `open_logs` | – | `{}` |
 | `update_ytdlp` | – | `{jobId}`. After a successful update the host restarts once it's idle. |
 | `clear_jobs` | – | `{jobs}`. Drops finished jobs. |
 | `notify` | `title, message` | `{}`. Shows a macOS notification. |
+| `waveform` | `url` | `{duration, peaks[1600] (0..255)}`. Downloads the smallest audio once into `~/.grabbr/cache/<platform>-<id>/` and caches the peaks. |
+| `library_query` | `q, filter (all, video, audio, clips or packs), offset` | `{items: LibraryItem[], total, offset}`. Pages of 40, newest first. `q` matches title, uploader and key, and a number also matches BPM ±2. Thumbnails are inlined (≤ 24 KB each). |
+| `library_delete` | `itemId` | `{}`. Forgets the row and never touches files. |
 
 Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}}`. The `hint` is a one-line fix the user can act on (see `companion/jobs/errors.py`).
 
@@ -44,9 +47,29 @@ Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}
 
 `JobSnapshot = {id, kind, title, detail, url, status (queued, running, done, error, cancelled or interrupted), stage, percent, eta, paths, error, createdAt, finishedAt}`. Jobs persist to `~/.grabbr/jobs.json` (the last 50). Jobs that were running when the host died load back as `interrupted`.
 
+`LibraryItem = {id, jobId, kind (video, audio, clip, pack, stems, markers or upscale), media, title, uploader, url, videoId, platform, paths[], exists[], bpm, key, detail, settings (the request minus dest, for Re-export), createdAt, thumbnail}`. The library lives in `~/.grabbr/library.db` (SQLite).
+
+## Extension-internal messages
+
+These never reach the host.
+
+- **Panel ⇄ background** (`lib/messages.ts`)
+  - `request` proxies a host request
+  - `action` covers `mark` (read the playhead, apply In or Out), `set-marks` and `seek`
+  - the background pushes `state {host, hello, jobs, notice, clips}`
+  - clip marks are keyed by canonical URL and kept in `chrome.storage.session`
+- **Background/panel ⇄ content script** (`lib/player.ts`)
+  - `player:get` returns `{url, t, duration, paused}`
+  - `player:seek` and `clip:update` (draws the In/Out markers on the site's progress bar)
+  - a `grabbr-player` port streams the playhead every 100 ms
+  - the pill sends `pill:info`, `pill:grab` (last, video, audio, clip or pack) and `pill:open-panel`
+- **Frame math**
+  - marks are floored to the frame that is on screen (`frameFloor`)
+  - `range.end` is exclusive, so 0:10.000–0:20.000 at 60 fps gives exactly 600 frames
+
 ## Security rules enforced by the host
 
 - **URL allowlist:** YouTube watch, Shorts and youtu.be, plus single TikTok videos (`/@user/video/<id>`). The extension checks the same list (`lib/urls.ts`).
 - **`dest` must be a folder the macOS picker returned** (`~/.grabbr/folders.json`) and must still exist.
-- **`reveal`** only accepts paths that GRABBR itself produced.
+- **`reveal`** only accepts paths that GRABBR itself produced (current jobs or the library DB).
 - **Subprocesses** always get argv lists and never a shell. Text reaches AppleScript via `on run argv`.

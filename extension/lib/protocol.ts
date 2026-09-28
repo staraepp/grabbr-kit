@@ -25,9 +25,40 @@ export interface DownloadOptions {
   subs: SubsMode;
   subLang: string | null;
   subAuto: boolean;
-  range: null;
+  /** null = whole video; otherwise a frame-accurate clip (seconds). */
+  range: { start: number; end: number } | null;
   /** Display-only title until the companion reads the real one. */
   title?: string;
+}
+
+export type LibraryFilter = 'all' | 'video' | 'audio' | 'clips' | 'packs';
+export type LibraryKind = 'video' | 'audio' | 'clip' | 'pack' | 'stems' | 'markers' | 'upscale';
+
+export interface LibraryItem {
+  id: number;
+  jobId: string | null;
+  kind: LibraryKind;
+  media: 'video' | 'audio' | 'files';
+  title: string;
+  uploader: string | null;
+  url: string | null;
+  videoId: string | null;
+  platform: Platform | null;
+  paths: string[];
+  exists: boolean[];
+  bpm: number | null;
+  key: string | null;
+  detail: string;
+  /** The request that produced it (minus destination), for Re-export. */
+  settings: Partial<DownloadOptions> & Record<string, unknown>;
+  createdAt: number;
+  thumbnail: string | null;
+}
+
+export interface WaveformData {
+  duration: number;
+  /** 0..255 peak per bucket across the whole video. */
+  peaks: number[];
 }
 
 export type HostRequest =
@@ -40,7 +71,10 @@ export type HostRequest =
   | { type: 'open_logs' }
   | { type: 'update_ytdlp' }
   | { type: 'clear_jobs' }
-  | { type: 'notify'; title: string; message: string };
+  | { type: 'notify'; title: string; message: string }
+  | { type: 'waveform'; url: string }
+  | { type: 'library_query'; q: string; filter: LibraryFilter; offset: number }
+  | { type: 'library_delete'; itemId: number };
 
 export type HostRequestType = HostRequest['type'];
 
@@ -87,6 +121,7 @@ export interface ProbeData {
   subtitles: SubtitleOption[];
   defaultSubtitle: string | null;
   resolutions: number[];
+  fps: number;
   isLive: boolean;
 }
 
@@ -106,6 +141,9 @@ export interface ResultDataMap {
   update_ytdlp: { jobId: string };
   clear_jobs: { jobs: JobSnapshot[] };
   notify: Record<string, never>;
+  waveform: WaveformData;
+  library_query: { items: LibraryItem[]; total: number; offset: number };
+  library_delete: Record<string, never>;
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted';

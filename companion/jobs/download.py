@@ -5,18 +5,24 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+from dataclasses import dataclass
 from typing import Any
 
 import yt_dlp
 from yt_dlp.postprocessor.common import PostProcessor
 from yt_dlp.utils import DownloadCancelled
 
+import library
 import mac
 import paths
+from analysis import cache as analysis_cache
 from jobs.errors import hint_for
 from jobs.registry import Job, JobRegistry
+from media import ffprobe, thumbs
 from media.formats import DownloadSpec, download_options
 from media.naming import build_basename
+from media.probe import pick_thumbnail
+from media.ranges import clip_suffix, within_one_frame
 from media.tools import tool_paths
 from ytlog import YtLogger, clean_message
 
@@ -45,10 +51,11 @@ class ProgressTracker:
     file counts for 1/expected of the bar. Subtitle files don't count.
     """
 
-    def __init__(self, job: Job, registry: JobRegistry, mode: str) -> None:
+    def __init__(self, job: Job, registry: JobRegistry, mode: str, span: tuple[float, float] = (0.0, 100.0)) -> None:
         self.job = job
         self.registry = registry
         self.mode = mode
+        self.span = span
         self.expected = 1
         self.done_files: set[str] = set()
         self.current = 0.0
@@ -65,7 +72,8 @@ class ProgressTracker:
 
     def overall(self) -> float:
         done = min(len(self.done_files), self.expected)
-        return 100.0 * min(1.0, (done + self.current) / max(self.expected, 1))
+        lo, hi = self.span
+        return lo + (hi - lo) * min(1.0, (done + self.current) / max(self.expected, 1))
 
     def on_download(self, d: dict[str, Any]) -> None:
         self.check_cancel()
@@ -135,7 +143,16 @@ def collect_paths(info: dict[str, Any], dest: str) -> list[str]:
     return found
 
 
-def _fetch(opts: dict[str, Any], spec: DownloadSpec, job: Job, registry: JobRegistry, tracker: ProgressTracker) -> dict[str, Any]:
+@dataclass
+class Fetched:
+    info: dict[str, Any]
+    files: list[str]
+    title: str
+    uploader: str | None
+    video_id: str | None
+
+
+def _fetch(opts: dict[str, Any], spec: DownloadSpec, job: Job, registry: JobRegistry, tracker: ProgressTracker, suffix: str) -> dict[str, Any]:
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.add_post_processor(_CountFiles(tracker), when="before_dl")
         raw = ydl.extract_info(spec.url.canonical, download=False, process=False)
@@ -146,28 +163,38 @@ def _fetch(opts: dict[str, Any], spec: DownloadSpec, job: Job, registry: JobRegi
         tracker.check_cancel()
         title = raw.get("title") or job.title
         registry.update_meta(job, title=title)
-        name = build_basename(raw.get("uploader") or raw.get("channel") or raw.get("creator"), title, raw.get("id"))
-        return ydl.process_ie_result(raw, download=True, extra_info={"grabbr_name": name})
+        name = build_basename(raw.get("uploader") or raw.get("channel") or raw.get("creator"), title, raw.get("id"), suffix)
+        info = ydl.process_ie_result(raw, download=True, extra_info={"grabbr_name": name})
+        thumbs.ensure(ydl, pick_thumbnail(info), spec.url.platform, spec.url.video_id)
+        return info
 
 
-def run_download(job: Job, spec: DownloadSpec, dest: str, registry: JobRegistry) -> None:
-    if not registry.start(job):
-        return
-    tmp = paths.tmp_dir() / job.id
+def fetch_media(
+    job: Job,
+    spec: DownloadSpec,
+    dest: str,
+    registry: JobRegistry,
+    *,
+    span: tuple[float, float] = (0.0, 100.0),
+    suffix: str | None = None,
+) -> Fetched:
+    """Download (or cut) with yt-dlp into `dest`. Progress maps onto `span` of the job's bar."""
+    tmp = paths.tmp_dir() / job.id / "dl"
     tmp.mkdir(parents=True, exist_ok=True)
     tools = tool_paths()
     logger = YtLogger(job.id)
-    tracker = ProgressTracker(job, registry, spec.mode)
+    tracker = ProgressTracker(job, registry, spec.mode, span)
     opts = download_options(spec, dest=dest, tmp=str(tmp), ffmpeg=tools.ffmpeg, deno=tools.deno)
     opts["logger"] = logger
     opts["progress_hooks"] = [tracker.on_download]
     opts["postprocessor_hooks"] = [tracker.on_postprocess]
-    log.info("job %s: %s %s -> %s", job.id, spec.url.canonical, spec.describe(), dest)
+    if suffix is None:
+        suffix = clip_suffix(spec.clip) if spec.clip else ""
     try:
         for attempt in range(1, RETRIES_ON_403 + 2):
             registry.progress(job, "Reading video page", None, None, force=True)
             try:
-                info = _fetch(opts, spec, job, registry, tracker)
+                info = _fetch(opts, spec, job, registry, tracker, suffix)
                 break
             except yt_dlp.utils.DownloadError as exc:
                 # Stream URLs sometimes come back 403 (expired/SABR/PO token). A fresh
@@ -178,20 +205,103 @@ def run_download(job: Job, spec: DownloadSpec, dest: str, registry: JobRegistry)
                 shutil.rmtree(tmp, ignore_errors=True)
                 tmp.mkdir(parents=True, exist_ok=True)
                 tracker.reset()
-        found = collect_paths(info, dest)
-        if not found:
-            raise RuntimeError("yt-dlp finished but no output file was found.")
-        registry.finish(job, found)
-        mac.notify("GRABBR", f"Saved {os.path.basename(found[0])}")
+    except yt_dlp.utils.DownloadError as exc:
+        # keep the warnings: they usually explain the failure (SABR, bot check…)
+        raise FetchError(clean_message(str(exc)), logger.warnings) from exc
+    files = collect_paths(info, dest)
+    if not files:
+        raise RuntimeError("yt-dlp finished but no output file was found.")
+    return Fetched(
+        info=info,
+        files=files,
+        title=info.get("title") or job.title,
+        uploader=info.get("uploader") or info.get("channel") or info.get("creator"),
+        video_id=info.get("id"),
+    )
+
+
+class FetchError(RuntimeError):
+    def __init__(self, message: str, warnings: list[str]) -> None:
+        super().__init__(message)
+        self.warnings = warnings
+
+
+def verify_clip(path: str, spec: DownloadSpec) -> str | None:
+    """Check a video clip's length is (Out - In) within one frame. Returns a warning or None."""
+    if not spec.clip or spec.mode != "video":
+        return None
+    try:
+        meta = ffprobe.probe_file(path)
+    except Exception:  # noqa: BLE001
+        return None
+    fps = ffprobe.fps_of(ffprobe.video_stream(meta)) or 30.0
+    stream = ffprobe.video_stream(meta) or {}
+    try:
+        actual = float(stream.get("duration") or meta["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if within_one_frame(actual, spec.clip.duration, fps):
+        log.info("clip length ok: %.3fs (wanted %.3fs @ %.3f fps)", actual, spec.clip.duration, fps)
+        return None
+    log.warning("clip length %.3fs, wanted %.3fs (@ %.3f fps)", actual, spec.clip.duration, fps)
+    return f"length is {actual:.2f}s (asked for {spec.clip.duration:.2f}s)"
+
+
+def library_kind(spec: DownloadSpec) -> str:
+    return "clip" if spec.clip else spec.mode
+
+
+def request_settings(msg: dict[str, Any]) -> dict[str, Any]:
+    """What Re-export needs to run this again (no destination, no ids)."""
+    return {k: v for k, v in msg.items() if k not in ("id", "type", "dest", "title")}
+
+
+def record(job: Job, spec: DownloadSpec, fetched: Fetched, files: list[str], settings: dict[str, Any], kind: str | None = None) -> None:
+    try:
+        library.add_item(
+            job_id=job.id,
+            kind=kind or library_kind(spec),  # type: ignore[arg-type]
+            media=spec.mode,
+            title=fetched.title,
+            uploader=fetched.uploader,
+            url=spec.url.canonical,
+            video_id=spec.url.video_id,
+            platform=spec.url.platform,
+            files=files,
+            detail=job.detail,
+            settings=settings,
+            **analysis_cache.cached_bpm_key(spec.url),
+        )
+    except Exception:  # noqa: BLE001 - the files exist; a library hiccup mustn't fail the job
+        log.exception("library insert failed")
+
+
+def fail_or_cancel(job: Job, registry: JobRegistry, exc: BaseException) -> None:
+    if job.cancel_event.is_set() or isinstance(exc, DownloadCancelled):
+        log.info("job %s cancelled", job.id)
+        registry.mark_cancelled(job)
+        return
+    message = clean_message(str(exc)) or exc.__class__.__name__
+    warnings = exc.warnings if isinstance(exc, FetchError) else []
+    log.exception("job %s failed", job.id)
+    registry.fail(job, message, hint_for(message, *warnings))
+
+
+def run_download(job: Job, spec: DownloadSpec, dest: str, registry: JobRegistry, msg: dict[str, Any]) -> None:
+    if not registry.start(job):
+        return
+    log.info("job %s: %s %s -> %s", job.id, spec.url.canonical, spec.describe(), dest)
+    try:
+        fetched = fetch_media(job, spec, dest, registry)
+        warning = verify_clip(fetched.files[0], spec)
+        if warning:
+            registry.update_meta(job, detail=f"{job.detail} · {warning}")
+        record(job, spec, fetched, fetched.files, request_settings(msg))
+        registry.finish(job, fetched.files)
+        mac.notify("GRABBR", f"Saved {os.path.basename(fetched.files[0])}")
     except BaseException as exc:  # noqa: BLE001 - every failure must reach the panel
-        if job.cancel_event.is_set() or isinstance(exc, DownloadCancelled):
-            log.info("job %s cancelled", job.id)
-            registry.mark_cancelled(job)
-        else:
-            message = clean_message(str(exc)) or exc.__class__.__name__
-            log.exception("job %s failed", job.id)
-            registry.fail(job, message, hint_for(message, *logger.warnings))
+        fail_or_cancel(job, registry, exc)
         if not isinstance(exc, Exception):
             raise
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(paths.tmp_dir() / job.id, ignore_errors=True)

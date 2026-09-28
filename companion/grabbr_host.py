@@ -29,6 +29,7 @@ from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 import folders  # noqa: E402
+import library  # noqa: E402
 import mac  # noqa: E402
 import paths  # noqa: E402
 from jobs.errors import hint_for  # noqa: E402
@@ -70,9 +71,12 @@ class Host:
             "update_ytdlp": self.on_update_ytdlp,
             "clear_jobs": self.on_clear_jobs,
             "notify": self.on_notify,
+            "waveform": self.on_waveform,
+            "library_query": self.on_library_query,
+            "library_delete": self.on_library_delete,
         }
         # handlers that may block (network, dialogs) run on the request pool
-        self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify"}
+        self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify", "waveform", "library_query", "library_delete"}
 
     # --- wire ---
     def send(self, msg: dict[str, Any]) -> None:
@@ -149,7 +153,7 @@ class Host:
         folders.remember(dest)
         hint_title = msg.get("title") if isinstance(msg.get("title"), str) else None
         job = self.registry.create("download", (hint_title or spec.url.canonical)[:300], spec.describe(), spec.url.canonical)
-        self.jobs.submit(run_download, job, spec, dest, self.registry)
+        self.jobs.submit(run_download, job, spec, dest, self.registry, msg)
         return {"jobId": job.id, "recents": folders.recents()}
 
     def on_cancel(self, msg: dict[str, Any]) -> dict[str, Any]:
@@ -158,11 +162,30 @@ class Host:
 
     def on_reveal(self, msg: dict[str, Any]) -> dict[str, Any]:
         path = msg.get("path")
-        if not isinstance(path, str) or path not in self.registry.known_paths():
+        if not isinstance(path, str) or not (path in self.registry.known_paths() or library.knows_path(path)):
             raise ValueError("GRABBR can only reveal files it created.")
         if not Path(path).exists():
             raise ValueError("That file was moved or deleted.")
         mac.reveal(path)
+        return {}
+
+    def on_waveform(self, msg: dict[str, Any]) -> dict[str, Any]:
+        from media.preview import waveform
+        from security import require_supported_url
+
+        return waveform(require_supported_url(msg.get("url")))
+
+    def on_library_query(self, msg: dict[str, Any]) -> dict[str, Any]:
+        q = msg.get("q") if isinstance(msg.get("q"), str) else ""
+        filt = msg.get("filter") if isinstance(msg.get("filter"), str) else "all"
+        offset = msg.get("offset") if isinstance(msg.get("offset"), int) else 0
+        return library.query(q[:200], filt, offset)
+
+    def on_library_delete(self, msg: dict[str, Any]) -> dict[str, Any]:
+        item_id = msg.get("itemId")
+        if not isinstance(item_id, int):
+            raise ValueError("itemId must be a number")
+        library.delete(item_id)
         return {}
 
     def on_open_logs(self, _msg: dict[str, Any]) -> dict[str, Any]:

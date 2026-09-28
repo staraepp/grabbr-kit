@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { browser, type Browser } from 'wxt/browser';
-import { PANEL_PORT, type BackgroundState, type BackgroundToPanel, type PanelToBackground } from './messages';
+import { PANEL_PORT, type BackgroundState, type BackgroundToPanel, type PanelAction, type PanelToBackground } from './messages';
 import type { ErrorInfo, HostRequest, ResultDataMap } from './protocol';
 
 type Waiter = { resolve: (d: unknown) => void; reject: (e: ErrorInfo) => void };
@@ -20,6 +20,7 @@ export interface Bridge {
   request: <K extends HostRequest['type']>(
     msg: Extract<HostRequest, { type: K }>,
   ) => Promise<K extends keyof ResultDataMap ? ResultDataMap[K] : unknown>;
+  act: (action: PanelAction) => Promise<unknown>;
   reconnect: () => void;
 }
 
@@ -64,23 +65,23 @@ export function useBridge(): Bridge {
     };
   }, []);
 
+  const send = (build: (rid: string) => PanelToBackground) =>
+    new Promise<unknown>((resolve, reject) => {
+      const port = portRef.current;
+      if (!port) {
+        reject(new RequestError({ message: 'The panel is reconnecting. Try again in a moment.', hint: null }));
+        return;
+      }
+      const rid = `p${(seq.current++).toString(36)}`;
+      waiters.current.set(rid, { resolve, reject: (e) => reject(new RequestError(e)) });
+      port.postMessage(build(rid));
+    });
+
   return useMemo<Bridge>(
     () => ({
       state,
-      request: (msg) =>
-        new Promise((resolve, reject) => {
-          const port = portRef.current;
-          if (!port) {
-            reject(new RequestError({ message: 'The panel is reconnecting. Try again in a moment.', hint: null }));
-            return;
-          }
-          const rid = `p${(seq.current++).toString(36)}`;
-          waiters.current.set(rid, {
-            resolve: resolve as (d: unknown) => void,
-            reject: (e) => reject(new RequestError(e)),
-          });
-          port.postMessage({ kind: 'request', rid, msg } satisfies PanelToBackground);
-        }),
+      request: (msg) => send((rid) => ({ kind: 'request', rid, msg })) as never,
+      act: (action) => send((rid) => ({ kind: 'action', rid, action })),
       reconnect: () => portRef.current?.postMessage({ kind: 'reconnect' } satisfies PanelToBackground),
     }),
     [state],

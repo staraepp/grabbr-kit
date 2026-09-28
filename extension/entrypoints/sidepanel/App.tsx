@@ -1,34 +1,49 @@
 import { MotionConfig } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Backdrop } from '@/components/Backdrop';
+import { ClipMode } from '@/components/clip/ClipMode';
 import { CompanionMissing } from '@/components/CompanionMissing';
-import { PrimaryButton } from '@/components/controls';
+import { PrimaryButton, QuietButton } from '@/components/controls';
 import { Header } from '@/components/Header';
-import { AudioIcon, ClipIcon, DownloadIcon, ToolsIcon } from '@/components/icons';
+import { AudioIcon, ClipIcon, CloseIcon, DownloadIcon, ToolsIcon } from '@/components/icons';
+import { LibraryView } from '@/components/library/LibraryView';
 import { LiquidGlass } from '@/components/LiquidGlass';
 import { AUDIO_LABEL, AudioMode } from '@/components/modes/AudioMode';
 import { VideoMode } from '@/components/modes/VideoMode';
-import { ModeTabs, panelId, tabId, type ModeTab } from '@/components/ModeTabs';
+import { ModeTabs, panelId, tabId as tabElementId, type ModeTab } from '@/components/ModeTabs';
 import { NowPlayingCard } from '@/components/NowPlayingCard';
 import { QueueDrawer } from '@/components/QueueDrawer';
 import { SaveTo } from '@/components/SaveTo';
 import { SettingsSheet } from '@/components/SettingsSheet';
 import { RequestError, useBridge } from '@/lib/bridge';
-import { cleanTabTitle, homeFromLogsDir } from '@/lib/format';
-import { useActiveTab, usePrefs, useProbe } from '@/lib/hooks';
-import { isActive, type ErrorInfo } from '@/lib/protocol';
-import { saveLastGrab } from '@/lib/settings';
+import { clipLength, EMPTY_MARKS, rangeForExport } from '@/lib/clip';
+import { cleanTabTitle, folderLabel, homeFromLogsDir } from '@/lib/format';
+import { useActiveTab, usePlayhead, usePrefs, useProbe, useWaveform, type ActiveTab } from '@/lib/hooks';
+import { isActive, type DownloadOptions, type ErrorInfo, type LibraryItem } from '@/lib/protocol';
+import { loadLastGrab, saveLastGrab } from '@/lib/settings';
+import { parseSupportedUrl } from '@/lib/urls';
 
 const HOST_PROBLEMS = new Set(['missing', 'forbidden', 'failed']);
 
 export function App() {
   const bridge = useBridge();
   const { state } = bridge;
-  const tab = useActiveTab();
+  const activeTab = useActiveTab();
   const [prefs, setPrefs] = usePrefs();
   const hostKind = state?.host.kind ?? 'connecting';
   const hostReady = hostKind === 'connected';
+
+  const [view, setView] = useState<'main' | 'library'>('main');
+  const [reexport, setReexport] = useState<LibraryItem | null>(null);
+
+  // What we're grabbing from: the tab's video, or a library item being re-exported.
+  const tab: ActiveTab | null = useMemo(() => {
+    if (!reexport?.url) return activeTab;
+    return { tabId: -1, title: reexport.title, url: reexport.url, supported: parseSupportedUrl(reexport.url) };
+  }, [activeTab, reexport]);
   const url = tab?.supported?.canonical ?? null;
+  const pageTabId = !reexport && activeTab?.supported ? activeTab.tabId : null;
+
   const [probe, retryProbe] = useProbe(bridge, url, hostReady);
   const probeData = probe.kind === 'ready' ? probe.data : null;
 
@@ -38,6 +53,10 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
+
+  const wave = useWaveform(bridge, url, hostReady && mode === 'clip');
+  const playhead = usePlayhead(mode === 'clip' ? pageTabId : null);
+  const marks = (url && state?.clips[url]) || EMPTY_MARKS;
 
   useEffect(() => setMode(prefs.mode), [prefs.mode]);
   useEffect(() => setSubLang(probeData?.defaultSubtitle ?? null), [probeData]);
@@ -58,7 +77,7 @@ export function App() {
     try {
       await fn();
     } catch (err) {
-      setError(err instanceof RequestError ? err.info : { message: String(err) });
+      setError(err instanceof RequestError ? err.info : { message: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -68,134 +87,192 @@ export function App() {
       if (picked.path) setPrefs((p) => ({ ...p, dest: { kind: 'folder', path: picked.path! } }));
     });
 
+  const resolveDest = async (): Promise<string | null> => {
+    if (prefs.dest.kind === 'folder') return prefs.dest.path;
+    return (await bridge.request({ type: 'pick_folder' })).path;
+  };
+
   const grab = () =>
     run(async () => {
-      if (!url || (mode !== 'video' && mode !== 'audio')) return;
+      if (!url) return;
       setBusy(true);
       try {
-        let dest = prefs.dest.kind === 'folder' ? prefs.dest.path : null;
-        if (!dest) {
-          dest = (await bridge.request({ type: 'pick_folder' })).path;
-          if (!dest) return; // picker cancelled
+        const dest = await resolveDest();
+        if (!dest) return; // picker cancelled
+        const title = probeData?.title ?? cleanTabTitle(tab?.title ?? '');
+        let req: DownloadOptions;
+        if (mode === 'clip') {
+          const range = rangeForExport(marks, probeData?.fps ?? 30, probeData?.duration ?? null);
+          if (!range) throw new Error('Set In and Out first.');
+          req = {
+            url, dest, title, range, subs: 'off', subLang: null, subAuto: false,
+            mode: prefs.clipOutput === 'wav' ? 'audio' : 'video',
+            video: prefs.video,
+            audio: prefs.clipOutput === 'wav' ? { format: 'wav' } : prefs.audio,
+          };
+        } else if (mode === 'video' || mode === 'audio') {
+          const sub = mode === 'video' && prefs.subs !== 'off' ? probeData?.subtitles.find((s) => s.lang === subLang) : undefined;
+          req = {
+            url, dest, title, mode, range: null,
+            video: prefs.video,
+            audio: prefs.audio,
+            subs: sub ? prefs.subs : 'off',
+            subLang: sub?.lang ?? null,
+            subAuto: sub?.auto ?? false,
+          };
+        } else {
+          return;
         }
-        const sub = mode === 'video' && prefs.subs !== 'off' ? probeData?.subtitles.find((s) => s.lang === subLang) : undefined;
-        const subs = sub ? prefs.subs : 'off';
-        await bridge.request({
-          type: 'download',
-          url,
-          dest,
-          mode,
-          video: prefs.video,
-          audio: prefs.audio,
-          subs,
-          subLang: sub?.lang ?? null,
-          subAuto: sub?.auto ?? false,
-          range: null,
-          title: probeData?.title ?? cleanTabTitle(tab?.title ?? ''),
-        });
-        await saveLastGrab({
-          mode,
-          video: prefs.video,
-          audio: prefs.audio,
-          subs,
-          subLang: sub?.lang ?? null,
-          subAuto: sub?.auto ?? false,
-          dest,
-        });
+        await bridge.request({ type: 'download', ...req });
+        if (req.range) {
+          const last = await loadLastGrab();
+          if (last) await saveLastGrab({ ...last, dest });
+        } else {
+          await saveLastGrab({ mode: req.mode, video: req.video, audio: req.audio, subs: req.subs, subLang: req.subLang, subAuto: req.subAuto, dest });
+        }
         setQueueOpen(true);
+        setReexport(null);
       } finally {
         setBusy(false);
       }
     });
 
+  const startReexport = (item: LibraryItem) => {
+    const s = item.settings;
+    setReexport(item);
+    setView('main');
+    setPrefs((p) => ({
+      ...p,
+      video: s.video ?? p.video,
+      audio: s.audio ?? p.audio,
+      subs: s.subs ?? p.subs,
+      clipOutput: item.kind === 'clip' && s.mode === 'audio' ? 'wav' : item.kind === 'clip' ? 'video' : p.clipOutput,
+    }));
+    if (item.kind === 'clip' && s.range && item.url) {
+      void bridge.act({ type: 'set-marks', url: item.url, marks: { in: s.range.start, out: s.range.end }, tabId: null });
+      setMode('clip');
+    } else if (s.mode === 'audio' || s.mode === 'video') {
+      changeMode(s.mode);
+    }
+  };
+
   const grabLabel = useMemo(() => {
     if (mode === 'audio') return `Grab audio · ${AUDIO_LABEL[prefs.audio.format]}`;
+    if (mode === 'clip') {
+      const len = clipLength(marks);
+      return len !== null ? `Grab clip · ${len.toFixed(1)}s` : 'Grab clip';
+    }
     return 'Grab video';
-  }, [mode, prefs.audio.format]);
+  }, [mode, prefs.audio.format, marks]);
 
   const hostProblem = state && (HOST_PROBLEMS.has(hostKind) || (hostKind === 'disconnected' && !state.hello));
+  const grabIcon = mode === 'audio' ? <AudioIcon size={19} /> : mode === 'clip' ? <ClipIcon size={19} /> : <DownloadIcon size={19} />;
+  const canGrab = hostReady && !!url && (mode !== 'clip' || clipLength(marks) !== null);
 
   return (
     <MotionConfig reducedMotion="user">
       <Backdrop />
       <div className="relative z-10 mx-auto flex min-h-screen max-w-[560px] flex-col gap-3 px-3.5 pt-3.5">
-        <Header
-          status={hostKind}
-          onStatusClick={() => setSettingsOpen(true)}
-          onLibrary={() => {}}
-          libraryDisabled
-        />
-
-        {hostProblem ? (
-          <CompanionMissing status={state.host} onRetry={bridge.reconnect} />
+        {view === 'library' ? (
+          <LibraryView bridge={bridge} connected={hostReady} onBack={() => setView('main')} onReexport={startReexport} />
         ) : (
           <>
-            <NowPlayingCard tab={tab} probe={probe} hostReady={hostReady} onRetry={retryProbe} />
-            <ModeTabs value={mode} onChange={changeMode} />
+            <Header status={hostKind} onStatusClick={() => setSettingsOpen(true)} onLibrary={() => setView('library')} libraryDisabled={!hostReady} />
 
-            <LiquidGlass
-              variant="glass"
-              radius={22}
-              className="p-4"
-              as="section"
-              style={{}}
-            >
-              <div role="tabpanel" id={panelId(mode)} aria-labelledby={tabId(mode)} className="flex flex-col gap-4">
-                {mode === 'video' && (
-                  <VideoMode prefs={prefs} probe={probeData} subLang={subLang} onPrefs={setPrefs} onSubLang={setSubLang} />
-                )}
-                {mode === 'audio' && <AudioMode prefs={prefs} onPrefs={setPrefs} />}
-                {mode === 'clip' && (
-                  <ComingSoon icon={<ClipIcon size={20} />} text="Clip from the playhead arrives in Phase 2." />
-                )}
-                {mode === 'tools' && (
-                  <ComingSoon icon={<ToolsIcon size={20} />} text="Edit Pack, stems, AE markers and upscaling arrive in Phases 4–5." />
-                )}
-                {(mode === 'video' || mode === 'audio') && (
-                  <section className="flex flex-col gap-2">
-                    <h3 className="micro-label">Save to</h3>
-                    <SaveTo
-                      dest={prefs.dest}
-                      recents={recents}
-                      home={home}
-                      onChange={(dest) => setPrefs((p) => ({ ...p, dest }))}
-                      onChoose={() => void chooseFolder()}
-                      disabled={!hostReady}
+            {hostProblem ? (
+              <CompanionMissing status={state.host} onRetry={bridge.reconnect} />
+            ) : (
+              <>
+                {reexport ? (
+                  <div className="flex items-center gap-2 rounded-2xl bg-[rgba(255,138,61,0.14)] py-1 pr-1 pl-3.5">
+                    <p className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-warm-text">Re-exporting from your library</p>
+                    <QuietButton onClick={() => setReexport(null)} aria-label="Stop re-exporting and go back to the current tab">
+                      <CloseIcon size={14} />
+                      Back to tab
+                    </QuietButton>
+                  </div>
+                ) : null}
+                <NowPlayingCard tab={tab} probe={probe} hostReady={hostReady} onRetry={retryProbe} />
+                <ModeTabs value={mode} onChange={changeMode} />
+
+                <div role="tabpanel" id={panelId(mode)} aria-labelledby={tabElementId(mode)} className="flex flex-col gap-3">
+                  {mode === 'clip' && url ? (
+                    <ClipMode
+                      bridge={bridge}
+                      url={url}
+                      tabId={pageTabId}
+                      probe={probeData}
+                      wave={wave}
+                      playhead={playhead}
+                      marks={marks}
+                      prefs={prefs}
+                      onPrefs={setPrefs}
+                      beats={[]}
+                      downbeats={[]}
+                      onError={(message) => setError({ message })}
                     />
-                  </section>
-                )}
-              </div>
-            </LiquidGlass>
+                  ) : mode === 'clip' ? (
+                    <Placeholder icon={<ClipIcon size={20} />} text="Open a YouTube or TikTok video to clip it." />
+                  ) : mode === 'tools' ? (
+                    <Placeholder icon={<ToolsIcon size={20} />} text="Edit Pack, stems, AE markers and upscaling arrive in Phases 4–5." />
+                  ) : (
+                    <LiquidGlass variant="glass" radius={22} className="flex flex-col gap-4 p-4" as="section">
+                      {mode === 'video' ? (
+                        <VideoMode prefs={prefs} probe={probeData} subLang={subLang} onPrefs={setPrefs} onSubLang={setSubLang} />
+                      ) : (
+                        <AudioMode prefs={prefs} onPrefs={setPrefs} />
+                      )}
+                      <section className="flex flex-col gap-2">
+                        <h3 className="micro-label">Save to</h3>
+                        <SaveTo
+                          dest={prefs.dest}
+                          recents={recents}
+                          home={home}
+                          onChange={(dest) => setPrefs((p) => ({ ...p, dest }))}
+                          onChoose={() => void chooseFolder()}
+                          disabled={!hostReady}
+                        />
+                      </section>
+                    </LiquidGlass>
+                  )}
+                </div>
 
-            {(mode === 'video' || mode === 'audio') && (
-              <PrimaryButton
-                icon={mode === 'audio' ? <AudioIcon size={19} /> : <DownloadIcon size={19} />}
-                keycap="⌥⇧Y"
-                keycapLabel="Shortcut Option Shift Y"
-                disabled={!hostReady || !url}
-                busy={busy}
-                onClick={() => void grab()}
-              >
-                {grabLabel}
-              </PrimaryButton>
-            )}
-            {error && (
-              <p role="alert" className="px-1 text-[12.5px] leading-snug text-warm-text">
-                {error.message}
-                {error.hint ? <span className="block text-ink-2">{error.hint}</span> : null}
-              </p>
+                {mode !== 'tools' && (
+                  <>
+                    <PrimaryButton icon={grabIcon} keycap={mode === 'clip' ? undefined : '⌥⇧Y'} keycapLabel="Shortcut Option Shift Y" disabled={!canGrab} busy={busy} onClick={() => void grab()}>
+                      {grabLabel}
+                    </PrimaryButton>
+                    {mode === 'clip' ? (
+                      <p className="-mt-1 px-1 text-center text-[11.5px] text-ink-2">
+                        Saves to {prefs.dest.kind === 'folder' ? folderLabel(prefs.dest.path, home) : 'a folder you pick'} ·{' '}
+                        <button type="button" className="font-semibold text-blue-text" onClick={() => void chooseFolder()}>
+                          Change
+                        </button>
+                      </p>
+                    ) : null}
+                  </>
+                )}
+                {error && (
+                  <p role="alert" className="px-1 text-[12.5px] leading-snug text-warm-text">
+                    {error.message}
+                    {error.hint ? <span className="block text-ink-2">{error.hint}</span> : null}
+                  </p>
+                )}
+              </>
             )}
           </>
         )}
 
-        <QueueDrawer
-          jobs={jobs}
-          open={queueOpen}
-          onToggle={() => setQueueOpen((o) => !o)}
-          onCancel={(jobId) => void run(async () => void (await bridge.request({ type: 'cancel', jobId })))}
-          onReveal={(path) => void run(async () => void (await bridge.request({ type: 'reveal', path })))}
-          onClear={() => void run(async () => void (await bridge.request({ type: 'clear_jobs' })))}
-        />
+        {view === 'main' && (
+          <QueueDrawer
+            jobs={jobs}
+            open={queueOpen}
+            onToggle={() => setQueueOpen((o) => !o)}
+            onCancel={(jobId) => void run(async () => void (await bridge.request({ type: 'cancel', jobId })))}
+            onReveal={(path) => void run(async () => void (await bridge.request({ type: 'reveal', path })))}
+            onClear={() => void run(async () => void (await bridge.request({ type: 'clear_jobs' })))}
+          />
+        )}
       </div>
 
       <SettingsSheet
@@ -216,11 +293,13 @@ export function App() {
   );
 }
 
-function ComingSoon({ icon, text }: { icon: React.ReactNode; text: string }) {
+function Placeholder({ icon, text }: { icon: ReactNode; text: string }) {
   return (
-    <div className="flex items-center gap-3 py-2 text-ink-2">
-      <span className="grid size-10 place-items-center rounded-xl bg-[rgba(36,88,230,0.1)] text-blue-text">{icon}</span>
-      <p className="text-[13px]">{text}</p>
-    </div>
+    <LiquidGlass variant="glass" radius={22} className="p-4">
+      <div className="flex items-center gap-3 py-1 text-ink-2">
+        <span className="grid size-10 flex-none place-items-center rounded-xl bg-[rgba(36,88,230,0.1)] text-blue-text">{icon}</span>
+        <p className="text-[13px]">{text}</p>
+      </div>
+    </LiquidGlass>
   );
 }

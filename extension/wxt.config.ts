@@ -32,6 +32,14 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+Y' },
         description: 'Grab with the last-used settings',
       },
+      'mark-in': {
+        suggested_key: { default: 'Alt+Shift+I' },
+        description: 'Clip: set In at the playhead',
+      },
+      'mark-out': {
+        suggested_key: { default: 'Alt+Shift+O' },
+        description: 'Clip: set Out at the playhead',
+      },
     },
   },
   vite: () => ({

@@ -1,0 +1,270 @@
+/* Lives inside the pill's shadow root: nothing here leaks into YouTube/TikTok. */
+.grabbr-root {
+  /* The shadow host gets WXT's `all: initial !important`, so stacking lives here:
+     above YouTube's video layer (z 10) and its chrome (z 59). */
+  position: absolute;
+  inset: 0;
+  z-index: 61;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #0e1b33;
+  -webkit-font-smoothing: antialiased;
+  --blue: #2458e6;
+  --blue-text: #1a4fd6;
+  --warm: #ff8a3d;
+  --warm-text: #a34a0c;
+}
+
+.pill-wrap {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.pill-wrap.is-visible {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.pill-wrap:focus-within {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.pill,
+.menu,
+.toast {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    0 10px 28px rgba(8, 18, 45, 0.28);
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 3px;
+  border-radius: 999px;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(36, 88, 230, 0.45);
+}
+
+.pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 4px;
+  border-radius: 999px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.pill-main:hover,
+.pill-chev:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.pill-preset {
+  font-weight: 550;
+  color: #37425c;
+}
+
+.mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: #fff;
+  background: linear-gradient(180deg, #3d72ff, #1d47d1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.pill-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(14, 27, 51, 0.14);
+}
+
+.pill-chev {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  color: #37425c;
+}
+
+.menu {
+  width: 248px;
+  padding: 6px;
+  border-radius: 18px;
+  animation: pop 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+.menu-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 10px 0 6px;
+  border-radius: 12px;
+  text-align: left;
+}
+
+.menu-row:hover:not(:disabled),
+.menu-row:focus-visible {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.menu-row:disabled {
+  cursor: default;
+  color: #5a6886;
+}
+
+.menu-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: rgba(36, 88, 230, 0.12);
+  color: var(--blue-text);
+}
+
+.menu-icon.warm {
+  background: rgba(255, 138, 61, 0.16);
+  color: var(--warm-text);
+}
+
+.menu-label {
+  flex: 1;
+  font-weight: 600;
+}
+
+.menu-detail {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 11.5px;
+  color: #4a5877;
+}
+
+.menu-foot {
+  margin: 4px 6px 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(14, 27, 51, 0.08);
+  font-size: 11.5px;
+  color: #4a5877;
+}
+
+.toast {
+  position: absolute;
+  left: 14px;
+  bottom: 64px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.toast.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.toast-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  background: var(--warm);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.markers {
+  position: absolute;
+  height: 5px;
+}
+
+.markers-range {
+  position: absolute;
+  top: 1px;
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 138, 61, 0.55);
+}
+
+.markers-tick {
+  position: absolute;
+  top: -3px;
+  width: 3px;
+  height: 11px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--warm);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-wrap,
+  .toast {
+    transition: none;
+  }
+  .menu {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .pill,
+  .menu,
+  .toast {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}

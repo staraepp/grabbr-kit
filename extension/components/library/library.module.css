@@ -1,0 +1,152 @@
+.search {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.search::placeholder {
+  color: #5a6886;
+}
+
+.filter {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(14, 27, 51, 0.06);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter[aria-checked='true'] {
+  background: #0e1b33;
+  border-color: #0e1b33;
+  color: #fff;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 14px;
+  cursor: pointer;
+  outline: none;
+}
+
+.row:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.row[aria-selected='true'] {
+  background: rgba(36, 88, 230, 0.1);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+
+.row:focus-visible {
+  box-shadow: var(--focus);
+}
+
+.missing .thumb {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #3b63d9, #9ec5ff);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb_audio {
+  background: linear-gradient(135deg, #6fa0ff, #c9dbff);
+}
+
+.thumb_clip {
+  background: linear-gradient(135deg, #ff8a3d, #ffc9a1);
+}
+
+.thumb_pack {
+  background: linear-gradient(135deg, #0e1b33, #2458e6);
+}
+
+.badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(36, 88, 230, 0.12);
+  color: var(--blue-text);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.badge_clip,
+.badge_pack {
+  background: rgba(255, 138, 61, 0.16);
+  color: var(--warm-text);
+}
+
+.badge_audio {
+  background: rgba(14, 27, 51, 0.08);
+  color: var(--ink-2);
+}
+
+.reveal {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--blue-text);
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(22, 44, 99, 0.1);
+}
+
+.reveal:disabled {
+  color: #6a7590;
+  cursor: not-allowed;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 4px 14px;
+}

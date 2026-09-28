@@ -68,7 +68,9 @@ def test_embedded_auto_captions():
         {"subs": "srt"},  # no language
         {"subs": "srt", "subLang": "en; rm -rf /"},
         {"subs": "embed", "subLang": "en", "mode": "audio"},
-        {"range": {"start": 1, "end": 2}},
+        {"range": {"start": 5, "end": 5}},
+        {"range": {"start": -1, "end": 2}},
+        {"range": {"start": "a", "end": 2}},
         {"url": "https://vimeo.com/1"},
     ],
 )
@@ -84,3 +86,24 @@ def test_describe():
 
 def test_invalid_request_is_value_error():
     assert issubclass(InvalidRequest, ValueError)
+
+
+def test_clip_video_is_reencoded_h264_frame_accurate():
+    o = opts(spec(range={"start": 10, "end": 20.5}, video={"quality": "1080", "format": "best"}))
+    assert o["force_keyframes_at_cuts"] is True
+    assert o["merge_output_format"] == "mp4"
+    assert o["external_downloader_args"]["ffmpeg_o"][:2] == ["-c:v", "libx264"]
+    assert "-crf" in o["external_downloader_args"]["ffmpeg_o"]
+    ranges = list(o["download_ranges"]({}, None))
+    assert ranges[0]["start_time"] == 10 and ranges[0]["end_time"] == 20.5
+
+
+def test_clip_audio_cuts_lossless_then_converts():
+    o = opts(spec(mode="audio", audio={"format": "wav"}, range={"start": 1, "end": 3}))
+    assert o["external_downloader_args"]["ffmpeg_o"] == ["-vn", "-c:a", "alac"]
+    assert o["postprocessors"][-1]["preferredcodec"] == "wav"
+    assert "format_sort" not in o
+
+
+def test_clip_describe():
+    assert spec(range={"start": 0, "end": 24.4}, mode="audio").describe() == "Clip 24.4s · WAV"

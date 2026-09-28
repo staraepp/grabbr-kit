@@ -6,12 +6,16 @@ import type { AudioFormat, Mode, SubsMode, VideoFormat, VideoQuality } from './p
 
 export type DestChoice = { kind: 'ask' } | { kind: 'folder'; path: string };
 
+export type ClipOutput = 'video' | 'wav';
+
 export interface GrabPrefs {
   mode: Mode;
   video: { quality: VideoQuality; format: VideoFormat };
   audio: { format: AudioFormat };
   subs: SubsMode;
   dest: DestChoice;
+  clipOutput: ClipOutput;
+  snapToBeat: boolean;
 }
 
 /** What ⌥⇧Y and the player pill reuse: the last grab that actually started. */
@@ -31,6 +35,8 @@ export const DEFAULT_PREFS: GrabPrefs = {
   audio: { format: 'wav' },
   subs: 'off',
   dest: { kind: 'ask' },
+  clipOutput: 'video',
+  snapToBeat: false,
 };
 
 export const STORAGE_KEYS = {

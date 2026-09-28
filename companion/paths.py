@@ -26,6 +26,18 @@ def folders_file() -> Path:
     return home() / "folders.json"
 
 
+def cache_dir() -> Path:
+    return home() / "cache"
+
+
+def thumbs_dir() -> Path:
+    return home() / "thumbs"
+
+
+def library_db() -> Path:
+    return home() / "library.db"
+
+
 def ensure_dirs() -> None:
-    for d in (home(), logs_dir(), tmp_dir()):
+    for d in (home(), logs_dir(), tmp_dir(), cache_dir(), thumbs_dir()):
         d.mkdir(parents=True, exist_ok=True)

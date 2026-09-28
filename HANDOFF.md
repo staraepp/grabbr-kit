@@ -7,8 +7,8 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
 | Phase | State |
 |---|---|
 | 1. Plumbing | done |
-| 2. Clip + player pill + Library | next |
-| 3. Audio tools + BPM/key | – |
+| 2. Clip + player pill + Library | done |
+| 3. Audio tools + BPM/key | next |
 | 4. Stems + AE markers + Edit Pack | – |
 | 5. Upscale | – |
 | 6. Liquid glass + goo + live upscale | – |
@@ -31,7 +31,38 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - probe → grab → file on disk
   - closing the panel mid-download keeps the job running (3.5% → 15.7% with the panel closed); reopening shows it; cancel cleans up
 
+## Phase 2: what exists
+
+- **Clip mode**
+  - canvas waveform with 1600 peaks computed by the companion from the smallest audio stream and cached per video in `~/.grabbr/cache/`
+  - draggable In/Out handles (DOM sliders, keyboard-accessible) and a live playhead streamed from the tab
+  - auto-zooms when the clip is under 1/10 of the video
+  - mark in/out buttons plus ⌥⇧I / ⌥⇧O, nudge ±1 frame / ±1 s
+  - output is Video (quality from the Video tab) or WAV
+- **Frame accuracy**
+  - marks use `frameFloor` (the frame on screen), and the out point is exclusive
+  - the companion uses `download_ranges` + `force_keyframes_at_cuts` and re-encodes (x264 CRF 16, AAC 320k 48 kHz)
+  - the result is verified with ffprobe to within one frame
+  - **verified:** 0:10–0:20 on a 60 fps video gives 600 frames and 10.000 s
+- **Player pill** (content scripts for YouTube and TikTok, shadow DOM, `lib/content.tsx`)
+  - shows on player hover
+  - "Grab" repeats the last settings; the chevron menu offers Video, Audio and Clip (when marks exist) plus Edit Pack (disabled until Phase 4)
+  - draws In/Out markers on YouTube's progress bar
+  - if no destination is known yet, it opens the side panel
+- **Library**
+  - SQLite at `~/.grabbr/library.db`, with a row per finished grab (small thumbnail, settings for Re-export)
+  - search, filters, grouped by day, Reveal in Finder, Re-export (loads the settings into the panel)
+  - `reveal` also accepts paths in the library DB
+- **Verified**
+  - `scripts/e2e.mjs clip` (YouTube, real companion)
+  - `scripts/tiktok-smoke.mjs`: the pill mounts on TikTok, and `player:get` returns t/duration
+  - screenshots in `docs/screens/p2-*.png`
+
 ## Known issues / notes
+
+- **Snap to beat** is visible but disabled until Phase 3 provides beat times (`App.tsx` passes `beats={[]}`).
+- **The pill** only appears while the pointer is over the player, mirroring YouTube's own controls.
+- **TikTok** overlays a login modal for logged-out users. The pill still mounts underneath.
 
 - The folder picker is `osascript`. It may open behind Chrome (it calls `activate` to minimise that).
 - TikTok titles come back truncated by yt-dlp ("…").

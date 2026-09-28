@@ -145,6 +145,63 @@ try {
     const end = await waitForStatus(started.id, ['cancelled', 'done', 'error'], 20000);
     console.log('after cancel click:', end.status);
   }
+  if (scenario === 'clip') {
+    // Seek the page video, mark In/Out from the panel, grab the clip, check its length.
+    // Use YouTube's own player API so its play state stays in sync (pausing the <video> directly gets undone).
+    const seekPage = (t) => yt.evaluate(async (tt) => {
+      const player = document.querySelector('#movie_player');
+      const v = player.querySelector('video');
+      player.pauseVideo();
+      player.seekTo(tt, true);
+      await new Promise((r) => setTimeout(r, 800));
+      return [v.currentTime, v.paused];
+    }, t);
+    await yt.waitForSelector('#movie_player video', { timeout: 30000 });
+    await panel.getByRole('tab', { name: 'Clip' }).click();
+    await panel.waitForTimeout(1500);
+    console.log('page at', await seekPage(10));
+    await panel.getByRole('button', { name: /Mark in/ }).click();
+    await panel.waitForTimeout(400);
+    console.log('page at', await seekPage(20));
+    await panel.getByRole('button', { name: /Mark out/ }).click();
+    await panel.getByText(/Grab clip · 10\.0s/).waitFor({ timeout: 10000 });
+    await panel.locator('canvas').first().waitFor();
+    await panel.waitForTimeout(2500); // waveform
+    await panel.screenshot({ path: join(SHOTS, 'p2-clip.png') });
+
+    // the on-player pill + menu
+    await yt.bringToFront();
+    await yt.setViewportSize({ width: 1280, height: 800 });
+    const pill = yt.locator('grabbr-player');
+    console.log('pill mounted:', await pill.count());
+    const chev = pill.getByRole('button', { name: 'More grab options' });
+    const box = await chev.boundingBox();
+    // wiggle over the player so YouTube shows its controls (the pill follows them)
+    for (const dx of [0, 12, -12, 6]) await yt.mouse.move(box.x - 120 + dx, box.y + 60);
+    await yt.waitForTimeout(400);
+    await yt.locator('#movie_player').screenshot({ path: join(SHOTS, 'p2-pill.png') });
+    await yt.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await chev.click({ force: true });
+    await yt.waitForTimeout(400);
+    await yt.locator('#movie_player').screenshot({ path: join(SHOTS, 'p2-pill-menu.png') });
+    await yt.keyboard.press('Escape');
+
+    const known = (await newestJob())?.id;
+    await panel.bringToFront();
+    await panel.getByRole('button', { name: /Grab clip/ }).click();
+    const job = await waitForNewJob(known);
+    const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 180000);
+    console.log('clip job', finished.status, finished.detail, finished.paths, finished.error);
+    if (finished.paths[0]) {
+      const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration,nb_frames,r_frame_rate', '-of', 'csv=p=0', finished.paths[0]]).toString().trim();
+      console.log('ffprobe clip:', out);
+    }
+
+    await panel.getByRole('button', { name: 'Library' }).click();
+    await panel.getByRole('option').first().waitFor({ timeout: 10000 });
+    await panel.waitForTimeout(500);
+    await panel.screenshot({ path: join(SHOTS, 'p2-library.png') });
+  }
 } finally {
   await cleanup();
 }

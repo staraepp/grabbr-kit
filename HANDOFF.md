@@ -11,7 +11,7 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
 | 3. Audio tools + BPM/key | done |
 | 4. Stems + AE markers + Edit Pack | done |
 | 5. Upscale | done (Topaz: waiting for your OK, see below) |
-| 6. Liquid glass + goo + live upscale | next |
+| 6. Liquid glass + goo + live upscale | done |
 
 ## Phase 1: what exists
 
@@ -154,7 +154,50 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - pytest runs real ncnn and torch round-trips, plus cancel
 - Screenshots: `docs/screens/p5-*.png`.
 
+## Phase 6: what exists
+
+- **Real refraction** (`lib/displacement.ts`, `components/refraction.tsx`, `LiquidGlass`)
+  - **Map:** built per element size from a rounded-rect SDF with a squircle bezel. The push is along the edge normal, proportional to the bezel slope (plateau over the outer 12%), stored as R/G with 128 = neutral, PNG via canvas, cached by size (24 entries).
+  - **Filter:** `feImage` + `feDisplacementMap` in sRGB, userSpaceOnUse at the element's exact size. It's referenced as `backdrop-filter: url(#id) blur(7px) saturate(185%)`. ResizeObserver regenerates the map.
+  - **Chromatic fringe** on the now-playing card only: 3 displacement passes (×1, ×1.1, ×1.2), one colour channel each, recombined with `feBlend screen`.
+  - **Specular rim:** a 1.5 px masked gradient ring on refracting heroes, on top of the existing insets and shadow.
+  - **Chrome gotcha:** Chrome drops the whole backdrop-filter if the `feImage` hasn't loaded when the style applies, and never retries. So each new map renders first as a *pending* filter with a fresh id, and the style switches once its `feImage` fires `load` (500 ms fallback). Until then the CSS blur shows.
+  - **Element-swap gotcha:** `useRefraction` takes the node itself, not a ref object. `NowPlayingCard` swaps `div` → `section` inside the same component instance, so a ref-keyed observer kept measuring the old node.
+  - **Budget:** max 3 refracting surfaces: now-playing, tab bar, and one contextual hero (Clip timeline, Edit Pack card, Library search or Companion-missing). Everything else is cheap blur.
+  - **Performance:** measured rAF on the panel with 3 refracting surfaces over drifting blobs was 16.6 ms mean, p95 16.7 ms, the same as with none.
+  - **Reduced transparency:** turns every surface opaque and turns refraction off (JS `matchMedia`, because an inline style would beat the CSS media query). Refraction is also off wherever `CSS.supports('backdrop-filter','url(#a)')` is false.
+- **Player pill:** refracts **on hover only** (`useRefraction` inside the shadow root). Checked: Chromium resolves `url(#id)` tree-scoped, so a filter inside the shadow root works and one in the document doesn't. At rest it's the blur.
+- **Goo** (`components/Goo.tsx`: blur + alpha threshold `0 0 0 20 -8`, optional drop shadow in the filter). Labels are always on a separate, unfiltered layer. Used only for:
+  - **Tab indicator:** a head blob on `SPRING_TAB` and a slimmer tail on the lazier `SPRING_TAIL`, measured from the tab buttons. Switching stretches the pill with a neck between tabs (`p6-tabs-goo.png`).
+  - **Button press squish:** `PRESS_SQUISH` (scaleX 1.03 / scaleY 0.94) on the primary button and Build Edit Pack.
+  - **Job complete:** the progress bar drains while a drop runs ahead and swells into a "✓ Done" pill (1.3 s), then the row settles (`p6-melt-1.png`). It only plays for jobs that finish while on screen, and never with reduced motion.
+- **Live in-tab upscale (experimental, off by default)** (`lib/live/`)
+  - **Overlay:** a WebGPU canvas inside a clipping frame over the site's `<video>`. It follows `object-fit` (TikTok uses `cover`, YouTube `contain`) and sits at z 11, above YouTube's video layer and below captions and controls. It redraws on every `requestVideoFrameCallback`, and on the video's `resize` event (adaptive streams change resolution mid-play).
+  - **Shader:** the four passes of Anime4K 0.9 (the weight-free classic, not the CNN versions), all at output resolution in rgba16f:
+    1. Catmull-Rom upscale (9 bilinear taps from the external texture)
+    2. push, which thins lines
+    3. Sobel gradient
+    4. gradient refine
+    Strengths scale with the factor. Output is the displayed size × DPR, capped at 4K area and never below the source.
+  - **Never touches `video.src`.** It only reads frames via `importExternalTexture`.
+  - **"Not available"** covers: no WebGPU, `video.mediaKeys` set (DRM), a `SecurityError` on import (tainted cross-origin frames), no decoded frame within 5 s, or a GPU error/device loss.
+  - **Toggles:**
+    - Tools → Upscale → **Live upscale in tab**, via background → `live:set` → content script. Status comes back through `useLiveStatus`, which only re-renders when the status changes.
+    - The pill menu's **Live upscale** row (`menuitemcheckbox`).
+    - It stays wanted across SPA navigation and re-checks each new video.
+  - **Verified:**
+    - `node scripts/live-harness.mjs` (8 checks): same-origin clip on, canvas at device pixels, cover clipping, frames keep drawing, off cleans up, cross-origin clip refused as tainted
+    - on TikTok: the panel toggle works end to end. The pill menu shows "On · 864p" (576p source, 2× DPR). The page's video is `object-fit: cover`
+    - quality: `p6-live-compare.png` (left: browser scaling of a 180p clip; right: live upscale)
+- **Other fixes:**
+  - The now-playing card shows the friendly hint first and yt-dlp's first sentence second, instead of the whole raw error (`shortError`).
+  - Tools tab only subscribes to the live status, not the 10 Hz playhead.
+- Screenshots: `docs/screens/p6-*.png`. `E2E_STRIPES=1 node scripts/e2e.mjs glass` swaps the blobs for hard stripes so the rim bending is obvious.
+
 ## Known issues / notes
+
+- **YouTube is bot-checking this machine right now** ("Sign in to confirm you're not a bot"), for yt-dlp and for anonymous playback in the Playwright browser, after many test runs. That's why the Phase 6 checks ran on TikTok and the local harness. The live upscale was never run on a YouTube video. The YouTube z-order (above z 10, below captions 40 and controls 59) comes from YouTube's CSS, not from a run. Your signed-in Chrome shouldn't be affected. If yt-dlp keeps hitting it, turn on the opt-in browser cookies in Settings.
+- **Live upscale on live action** looks punchier: Anime4K's line-thinning adds local contrast. Mean colour is unchanged (checked, within 1/255). It's tuned for line art, as the name says.
 
 - **Downbeats:** beat_this sometimes reports 2-beat bars on 4/4 songs, or drifts between 2 and 4 within a section. It's worse on low-bitrate audio, which is why markers use the best audio rather than the preview. Beats themselves are solid. If bars look halved, pick "Every beat" or "Every 2nd" density.
 - **Scene cuts:** a whole long video downloads a ≤480p proxy for scene detection, which takes time. Clips are fast.

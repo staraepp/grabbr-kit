@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browser, type Browser } from 'wxt/browser';
 import type { Bridge } from './bridge';
+import type { LiveStatus } from './live/upscaler';
 import { RequestError } from './bridge';
 import { PLAYER_PORT, type PlayerPortMessage, type PlayheadInfo } from './player';
 import type { AnalysisData, ErrorInfo, ProbeData, WaveformData } from './protocol';
@@ -134,11 +135,13 @@ export function usePrefs(): [GrabPrefs, (update: (p: GrabPrefs) => GrabPrefs) =>
   return [prefs, update, loaded];
 }
 
-/** Live playhead of the page's video, streamed by the content script while this panel is open. */
-export function usePlayhead(tabId: number | null): PlayheadInfo | null {
-  const [info, setInfo] = useState<PlayheadInfo | null>(null);
+/** Streams the content script's ticks for a tab while mounted; reconnects if the page reloads. */
+function usePlayerPort(tabId: number | null, onMessage: (msg: PlayerPortMessage) => void): void {
+  const handler = useRef(onMessage);
   useEffect(() => {
-    setInfo(null);
+    handler.current = onMessage;
+  });
+  useEffect(() => {
     if (tabId === null) return;
     let port: Browser.runtime.Port | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -149,7 +152,7 @@ export function usePlayhead(tabId: number | null): PlayheadInfo | null {
       } catch {
         return;
       }
-      port.onMessage.addListener((msg: PlayerPortMessage) => setInfo(msg.type === 'tick' ? msg.info : null));
+      port.onMessage.addListener((msg: PlayerPortMessage) => handler.current(msg));
       port.onDisconnect.addListener(() => {
         void browser.runtime.lastError; // no content script (yet): try again shortly
         port = null;
@@ -163,7 +166,25 @@ export function usePlayhead(tabId: number | null): PlayheadInfo | null {
       port?.disconnect();
     };
   }, [tabId]);
+}
+
+/** Live playhead of the page's video, streamed by the content script while this panel is open. */
+export function usePlayhead(tabId: number | null): PlayheadInfo | null {
+  const [info, setInfo] = useState<PlayheadInfo | null>(null);
+  useEffect(() => setInfo(null), [tabId]);
+  usePlayerPort(tabId, (msg) => setInfo(msg.type === 'tick' ? msg.info : null));
   return info;
+}
+
+/** Only the page's live-upscale state: re-renders when it changes, not on every playhead tick. */
+export function useLiveStatus(tabId: number | null): LiveStatus | null {
+  const [live, setLive] = useState<LiveStatus | null>(null);
+  useEffect(() => setLive(null), [tabId]);
+  usePlayerPort(tabId, (msg) => {
+    const next = msg.type === 'tick' ? msg.info.live : null;
+    setLive((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+  });
+  return live;
 }
 
 const waveformCache = new Map<string, WaveformData>();
@@ -266,4 +287,18 @@ export function useAnalysis(bridge: Bridge, url: string | null, auto: boolean): 
   }, [url]);
 
   return [state, run];
+}
+
+/** Live `matchMedia` result (e.g. reduced transparency), false where unsupported. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return;
+    const mq = matchMedia(query);
+    const on = () => setMatches(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return matches;
 }

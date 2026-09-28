@@ -3,6 +3,7 @@
  * worker and the side panel. The native port stays in the background worker.
  */
 import type { ClipMarks } from './clip';
+import type { LiveStatus } from './live/upscaler';
 
 export const PLAYER_PORT = 'grabbr-player';
 
@@ -11,13 +12,17 @@ export interface PlayheadInfo {
   t: number;
   duration: number | null;
   paused: boolean;
+  /** Live in-tab upscale state for this page. */
+  live: LiveStatus;
 }
 
 /** To a content script (tabs.sendMessage). */
 export type ToContent =
   | { type: 'player:get' }
   | { type: 'player:seek'; t: number }
-  | { type: 'clip:update'; url: string; marks: ClipMarks; toast?: string };
+  | { type: 'clip:update'; url: string; marks: ClipMarks; toast?: string }
+  /** Answered with the resulting LiveStatus. */
+  | { type: 'live:set'; on: boolean };
 
 /** From a content script (runtime.sendMessage). */
 export type FromContent =

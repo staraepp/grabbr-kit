@@ -124,3 +124,25 @@
     opacity: 0.35;
   }
 }
+
+/* ---------- Real refraction (LiquidGlass refract) ---------- */
+/* Specular rim: bright where light hits (top-left, bottom-right), fading along the sides. */
+.hero[data-refract]::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    140deg,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(255, 255, 255, 0.25) 28%,
+    rgba(255, 255, 255, 0) 50%,
+    rgba(255, 255, 255, 0.2) 72%,
+    rgba(255, 255, 255, 0.9) 100%
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+}

@@ -11,6 +11,7 @@ import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { createShadowRootUi, type ShadowRootContentScriptUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { PlayerOverlay } from '@/components/player/PlayerOverlay';
 import { EMPTY_MARKS, type ClipMarks } from './clip';
+import { LiveUpscaler, type LiveStatus } from './live/upscaler';
 import type { SiteAdapter } from './pageplayer';
 import { PLAYER_PORT, type FromContent, type PillGrabResult, type PillInfo, type PlayheadInfo, type PlayerPortMessage, type ToContent } from './player';
 import { parseSupportedUrl } from './urls';
@@ -23,13 +24,14 @@ export interface OverlayState {
   controlsHidden: boolean;
   info: PillInfo | null;
   scrubber: { left: number; top: number; width: number } | null;
+  live: LiveStatus;
 }
 
 type Listener = () => void;
 
 export class OverlayStore {
   private listeners = new Set<Listener>();
-  state: OverlayState = { url: null, marks: EMPTY_MARKS, duration: null, toast: null, controlsHidden: false, info: null, scrubber: null };
+  state: OverlayState = { url: null, marks: EMPTY_MARKS, duration: null, toast: null, controlsHidden: false, info: null, scrubber: null, live: { state: 'off' } };
   private toastSeq = 0;
 
   subscribe = (fn: Listener) => {
@@ -53,6 +55,7 @@ export interface OverlayActions {
   grab: (kind: Extract<FromContent, { type: 'pill:grab' }>['kind']) => Promise<void>;
   refreshInfo: () => Promise<void>;
   openPanel: () => void;
+  setLive: (on: boolean) => Promise<LiveStatus>;
 }
 
 export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteAdapter): void {
@@ -64,6 +67,23 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
   let controlsObserver: MutationObserver | null = null;
 
   const pageUrl = () => parseSupportedUrl(location.href)?.canonical ?? null;
+
+  // Live upscale: off until asked; stays wanted across SPA navigation and re-checks each video.
+  const live = new LiveUpscaler((status) => store.set({ live: status }));
+  let liveWanted = false;
+  let liveTarget: { video: HTMLVideoElement | null; container: HTMLElement | null } = { video: null, container: null };
+  const syncLive = async (): Promise<LiveStatus> => {
+    if (!liveWanted) {
+      if (live.status.state !== 'off') live.stop();
+      liveTarget = { video: null, container: null };
+      return live.status;
+    }
+    if (liveTarget.video !== video || liveTarget.container !== container) {
+      liveTarget = { video, container };
+      await live.start(video, container);
+    }
+    return live.status;
+  };
 
   const actions: OverlayActions = {
     async grab(kind) {
@@ -89,12 +109,18 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
     openPanel() {
       void browser.runtime.sendMessage({ type: 'pill:open-panel' } satisfies FromContent).catch(() => {});
     },
+    async setLive(on) {
+      liveWanted = on;
+      if (on) liveTarget = { video: null, container: null }; // force a fresh start
+      if (on && !video) attach();
+      return syncLive();
+    },
   };
 
   const playhead = (): PlayheadInfo | null => {
     const url = pageUrl();
     if (!video || !url) return null;
-    return { url, t: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null, paused: video.paused };
+    return { url, t: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : null, paused: video.paused, live: store.state.live };
   };
 
   const measureScrubber = () => {
@@ -160,6 +186,7 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
     if (!nextContainer) {
       if (ui) unmount();
       container = null;
+      if (liveWanted) void syncLive();
       return;
     }
     const stale = ui ? !nextContainer.contains(ui.shadowHost) : !mounting;
@@ -169,6 +196,7 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
     }
     store.set({ duration: video && Number.isFinite(video.duration) ? video.duration : null });
     measureScrubber();
+    if (liveWanted) void syncLive();
   };
 
   // SPA navigation: YouTube's own event, WXT's generic location watcher, and a slow poll as a net.
@@ -190,6 +218,10 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
       if (video && Number.isFinite(msg.t)) video.currentTime = Math.max(0, msg.t);
       sendResponse(playhead());
       return false;
+    }
+    if (msg.type === 'live:set') {
+      void actions.setLive(msg.on).then(sendResponse);
+      return true; // async response
     }
     if (msg.type === 'clip:update') {
       if (msg.url === pageUrl()) {
@@ -214,7 +246,7 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
   ctx.setInterval(() => {
     if (!ports.size) return;
     const info = playhead();
-    const key = info ? `${info.url}|${info.t.toFixed(2)}|${info.paused}|${info.duration}` : 'none';
+    const key = info ? `${info.url}|${info.t.toFixed(2)}|${info.paused}|${info.duration}|${JSON.stringify(info.live)}` : 'none';
     if (key === lastSent) return;
     lastSent = key;
     const msg: PlayerPortMessage = info ? { type: 'tick', info } : { type: 'gone' };
@@ -228,6 +260,7 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
   }, 100);
 
   ctx.onInvalidated(() => {
+    live.stop();
     browser.runtime.onMessage.removeListener(onMessage);
     browser.runtime.onConnect.removeListener(onConnect);
     unmount();

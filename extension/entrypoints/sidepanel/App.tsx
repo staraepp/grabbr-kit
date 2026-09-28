@@ -22,7 +22,7 @@ import { RequestError, useBridge } from '@/lib/bridge';
 import { clipLength, EMPTY_MARKS, rangeForExport } from '@/lib/clip';
 import { cleanTabTitle, folderLabel, homeFromLogsDir } from '@/lib/format';
 import { buildToolRequest } from '@/lib/grabs';
-import { AUTO_ANALYSIS_MAX_SECONDS, useActiveTab, useAnalysis, usePlayhead, usePrefs, useProbe, useWaveform, type ActiveTab } from '@/lib/hooks';
+import { AUTO_ANALYSIS_MAX_SECONDS, useActiveTab, useAnalysis, useLiveStatus, usePlayhead, usePrefs, useProbe, useWaveform, type ActiveTab } from '@/lib/hooks';
 import { DEFAULT_AUDIO, isActive, type DownloadOptions, type ErrorInfo, type LibraryItem } from '@/lib/protocol';
 import { loadLastGrab, saveLastGrab } from '@/lib/settings';
 import { parseSupportedUrl } from '@/lib/urls';
@@ -68,6 +68,7 @@ export function App() {
   const beats = analysis.kind === 'ready' ? analysis.data.beats : [];
   const downbeats = analysis.kind === 'ready' ? analysis.data.downbeats : [];
   const playhead = usePlayhead(mode === 'clip' ? pageTabId : null);
+  const live = useLiveStatus(mode === 'tools' ? pageTabId : null);
   const marks = (url && state?.clips[url]) || EMPTY_MARKS;
 
   useEffect(() => setMode(prefs.mode), [prefs.mode]);
@@ -92,6 +93,11 @@ export function App() {
       setError(err instanceof RequestError ? err.info : { message: err instanceof Error ? err.message : String(err) });
     }
   };
+
+  const setLive = (on: boolean) =>
+    run(async () => {
+      if (pageTabId !== null) await bridge.act({ type: 'live-upscale', tabId: pageTabId, on });
+    });
 
   const chooseFolder = () =>
     run(async () => {
@@ -274,6 +280,8 @@ export function App() {
                       onRun={(kind) => void runTool(kind)}
                       saveLine={saveLine}
                       probe={probeData}
+                      live={live}
+                      onLive={(on) => void setLive(on)}
                     />
                   ) : mode === 'tools' ? (
                     <Placeholder icon={<PackIcon size={20} />} text="Open a YouTube or TikTok video to use the tools." />

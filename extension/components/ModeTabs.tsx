@@ -1,8 +1,10 @@
 import { motion } from 'motion/react';
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { safeId } from '@/lib/displacement';
+import { GooFilter } from './Goo';
 import { AudioIcon, ClipIcon, ToolsIcon, VideoIcon } from './icons';
 import { LiquidGlass } from './LiquidGlass';
-import { SPRING_TAB } from './motion';
+import { SPRING_TAB, SPRING_TAIL } from './motion';
 import styles from './tabs.module.css';
 
 export type ModeTab = 'video' | 'audio' | 'clip' | 'tools';
@@ -17,8 +19,31 @@ const TABS: { id: ModeTab; label: string; icon: ReactNode }[] = [
 export const tabId = (id: ModeTab) => `mode-tab-${id}`;
 export const panelId = (id: ModeTab) => `mode-panel-${id}`;
 
+interface Slot {
+  x: number;
+  w: number;
+}
+
+/** Tab positions, re-measured when the bar resizes. */
+function useSlots(list: HTMLDivElement | null): Slot[] {
+  const [slots, setSlots] = useState<Slot[]>([]);
+  useLayoutEffect(() => {
+    if (!list) return;
+    const measure = () => setSlots([...list.querySelectorAll<HTMLElement>('[role=tab]')].map((b) => ({ x: b.offsetLeft, w: b.offsetWidth })));
+    const ro = new ResizeObserver(measure);
+    ro.observe(list);
+    measure();
+    return () => ro.disconnect();
+  }, [list]);
+  return slots;
+}
+
 export function ModeTabs({ value, onChange }: { value: ModeTab; onChange: (t: ModeTab) => void }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [list, setList] = useState<HTMLDivElement | null>(null);
+  const slots = useSlots(list);
+  const slot = slots[TABS.findIndex((t) => t.id === value)];
+  const gooId = safeId(`goo-${useId()}`);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const i = TABS.findIndex((t) => t.id === value);
@@ -37,7 +62,16 @@ export function ModeTabs({ value, onChange }: { value: ModeTab; onChange: (t: Mo
 
   return (
     <LiquidGlass variant="hero" refract radius={22} className="p-1.5">
-      <div role="tablist" aria-label="Mode" className={styles.tabs} onKeyDown={onKeyDown}>
+      <div ref={setList} role="tablist" aria-label="Mode" className={styles.tabs} onKeyDown={onKeyDown}>
+        {/* Indicator: a head blob on a snappy spring and a tail blob on a lazy one, melted
+            together by the goo filter so switching tabs stretches the pill like a drop. */}
+        {slot ? (
+          <div className={styles.goo} style={{ filter: `url(#${gooId})` }} aria-hidden="true">
+            <GooFilter id={gooId} blur={5} shadow />
+            <motion.span className={styles.blob} initial={false} animate={{ x: slot.x, width: slot.w }} transition={SPRING_TAB} />
+            <motion.span className={`${styles.blob} ${styles.tail}`} initial={false} animate={{ x: slot.x, width: slot.w }} transition={SPRING_TAIL} />
+          </div>
+        ) : null}
         {TABS.map((t) => {
           const active = t.id === value;
           return (
@@ -55,7 +89,6 @@ export function ModeTabs({ value, onChange }: { value: ModeTab; onChange: (t: Mo
               className={`${styles.tab} ${active ? styles.active : ''}`}
               onClick={() => onChange(t.id)}
             >
-              {active && <motion.span layoutId="mode-tab-pill" className={styles.pill} transition={SPRING_TAB} />}
               <span className={styles.label}>
                 {t.icon}
                 {t.label}

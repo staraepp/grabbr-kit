@@ -45,6 +45,7 @@ const context = await chromium.launchPersistentContext(userDataDir, {
   channel: 'chromium',
   headless: true,
   viewport: { width: 1280, height: 800 },
+  deviceScaleFactor: scenario === 'glass' ? 2 : 1,
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
 
@@ -81,7 +82,8 @@ try {
 
   let panel = await openPanel();
   await panel.getByText('Companion on').waitFor({ timeout: 20000 });
-  await panel.locator('section img').first().waitFor({ timeout: 60000 }); // probe finished (thumbnail shown)
+  // probe finished (thumbnail shown); glass/live also run when the probe fails (bot check)
+  await panel.locator(['glass', 'live', 'melt'].includes(scenario) ? 'section img, [role=alert]' : 'section img').first().waitFor({ timeout: 60000 });
   await panel.waitForTimeout(600);
   await panel.screenshot({ path: join(SHOTS, 'p1-video.png') });
   console.log('probe ok:', await panel.getByRole('heading', { level: 2 }).first().innerText());
@@ -284,6 +286,137 @@ try {
     await panel.getByRole('option').first().waitFor({ timeout: 10000 });
     await panel.waitForTimeout(500);
     await panel.screenshot({ path: join(SHOTS, 'p4-library.png') });
+  }
+  if (scenario === 'glass') {
+    const refracting = () => panel.locator('[data-refract="on"]').count();
+    /** rAF intervals over 3 s: mean and 95th percentile in ms. */
+    const frameTimes = () =>
+      panel.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const t = [];
+            let last = performance.now();
+            const end = last + 3000;
+            const tick = (now) => {
+              t.push(now - last);
+              last = now;
+              if (now < end) requestAnimationFrame(tick);
+              else {
+                t.sort((a, b) => a - b);
+                resolve({ mean: +(t.reduce((a, b) => a + b, 0) / t.length).toFixed(1), p95: +t[Math.floor(t.length * 0.95)].toFixed(1), frames: t.length });
+              }
+            };
+            requestAnimationFrame(tick);
+          }),
+      );
+    console.log('refracting surfaces (video tab):', await refracting());
+    if (process.env.E2E_STRIPES) {
+      // debug: a hard-edged backdrop makes the rim bending obvious
+      await panel.addStyleTag({ content: '#root > div[aria-hidden="true"] { background: repeating-linear-gradient(45deg, #2458e6 0 6px, #fff 6px 18px) !important }' });
+      await panel.waitForTimeout(3000);
+      console.log(await panel.locator('section').first().evaluate((el) => {
+        const fs = [...el.querySelectorAll('filter')].map((f) => [f.id, f.getAttribute('width'), f.getAttribute('height'), f.children.length]);
+        return { refract: el.dataset.refract, bf: getComputedStyle(el).backdropFilter, fs, w: el.offsetWidth, h: el.offsetHeight };
+      }));
+    }
+    await panel.screenshot({ path: join(SHOTS, process.env.E2E_STRIPES ? 'p6-stripes.png' : 'p6-glass.png') });
+    await panel.locator('section').first().screenshot({ path: join(SHOTS, 'p6-nowplaying.png') });
+    await panel.getByRole('tablist').screenshot({ path: join(SHOTS, 'p6-tabs.png') });
+    await panel.getByRole('tab', { name: 'Tools' }).click();
+    await panel.waitForTimeout(70);
+    await panel.getByRole('tablist').screenshot({ path: join(SHOTS, 'p6-tabs-goo.png'), animations: 'allow' });
+    await panel.waitForTimeout(1500);
+    console.log('refracting surfaces (tools tab):', await refracting());
+    await panel.screenshot({ path: join(SHOTS, 'p6-tools.png') });
+    await panel.emulateMedia({ reducedMotion: 'reduce' });
+    await panel.getByRole('tab', { name: 'Clip' }).click();
+    await panel.waitForTimeout(400);
+    await panel.waitForTimeout(1500);
+    console.log('refracting surfaces (clip tab):', await refracting());
+    await panel.emulateMedia({ reducedMotion: null });
+    console.log('frames with 3 refracting surfaces:', JSON.stringify(await frameTimes()));
+
+    // Player pill: blur at rest, real refraction only while hovered.
+    await yt.bringToFront();
+    const pillEl = yt.locator('grabbr-player .pill');
+    // TikTok greets test browsers with a login modal; close it so the pointer reaches the player.
+    await yt.keyboard.press('Escape');
+    await yt.locator('[data-e2e="modal-close-inner-button"]').click({ timeout: 3000 }).catch(() => {});
+    await yt.evaluate(() => document.querySelectorAll('[class*="DivModalContainer"], [class*="DivModalMask"]').forEach((m) => m.remove()));
+    // Point at the pill's spot: that's inside the player, so TikTok's overlay shows; nudge once it's there.
+    const pb = await pillEl.boundingBox();
+    await yt.mouse.move(pb.x - 80, pb.y + 120, { steps: 3 });
+    await yt.waitForTimeout(400);
+    console.log('pill refracting at rest:', await pillEl.evaluate((el) => el.dataset.refract ?? 'off'));
+    await yt.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 4 });
+    // TikTok hides its player from hit-testing in test browsers: fall back to synthetic pointer events.
+    await pillEl.evaluate((el) => {
+      if (el.matches(':hover')) return;
+      el.getRootNode().host.parentElement.dispatchEvent(new PointerEvent('pointerenter'));
+      el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true }));
+    });
+    await yt.waitForTimeout(700);
+    console.log('pill refracting on hover:', await pillEl.evaluate((el) => el.dataset.refract ?? 'off'));
+    const box = await pillEl.boundingBox();
+    await yt.screenshot({ path: join(SHOTS, 'p6-pill-hover.png'), clip: { x: box.x - 30, y: box.y - 20, width: box.width + 60, height: box.height + 40 } });
+    await yt.locator('grabbr-player').getByRole('button', { name: 'More grab options' }).evaluate((b) => b.click());
+    const liveRow = yt.locator('grabbr-player').getByRole('menuitemcheckbox', { name: /Live upscale/ });
+    await liveRow.waitFor({ timeout: 5000 });
+    await liveRow.evaluate((b) => b.click());
+    await yt.locator('grabbr-player').getByText(/^On · |Not available/).waitFor({ timeout: 20000 });
+    console.log('pill live row:', await liveRow.getAttribute('aria-checked'), await liveRow.innerText());
+    const menu = await yt.locator('grabbr-player .menu').boundingBox();
+    await yt.screenshot({ path: join(SHOTS, 'p6-pill-menu.png'), clip: { x: menu.x - 16, y: box.y - 16, width: menu.width + 32, height: menu.y + menu.height - box.y + 32 } });
+    await liveRow.evaluate((b) => b.click());
+
+    // Reduced transparency: every surface goes opaque, nothing refracts.
+    await panel.bringToFront();
+    const cdp = await context.newCDPSession(panel);
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+    await panel.waitForTimeout(500);
+    console.log('refracting with reduced transparency:', await refracting(), 'frames:', JSON.stringify(await frameTimes()));
+    await panel.screenshot({ path: join(SHOTS, 'p6-reduced-transparency.png') });
+  }
+  if (scenario === 'melt') {
+    // E2E_URL=<a TikTok video> works when YouTube is bot-checking this machine
+    await panel.getByRole('button', { name: /^Queue/ }).first().click();
+    await panel.getByRole('button', { name: /^Grab video/ }).click();
+    const melt = panel.locator('[data-melt]');
+    await melt.waitFor({ timeout: 120000 });
+    const row = melt.locator('xpath=ancestor::li[1]');
+    for (const [i, wait] of [[1, 60], [2, 180], [3, 350]]) {
+      await panel.waitForTimeout(wait);
+      await row.screenshot({ path: join(SHOTS, `p6-melt-${i}.png`), animations: 'allow' }).catch(() => {});
+    }
+    await panel.waitForTimeout(1500);
+    console.log('melt gone after:', !(await melt.count()));
+    await panel.screenshot({ path: join(SHOTS, 'p6-melt-done.png') });
+  }
+  if (scenario === 'live') {
+    const onYouTube = VIDEO.includes('youtube.com');
+    const player = onYouTube ? '#movie_player' : 'video';
+    await yt.waitForSelector(onYouTube ? '#movie_player video' : 'video', { timeout: 30000 });
+    console.log('webgpu in page:', await yt.evaluate(async () => !!(navigator.gpu && (await navigator.gpu.requestAdapter()))));
+    if (onYouTube) await seekPage(12);
+    await yt.locator(player).first().screenshot({ path: join(SHOTS, 'p6-live-page-off.png') });
+    await panel.getByRole('tab', { name: 'Tools' }).click();
+    const sw = panel.getByRole('switch', { name: /Live upscale in tab/ });
+    await sw.scrollIntoViewIfNeeded();
+    await sw.click();
+    await panel.getByText(/^On · |Not available|Stopped/).waitFor({ timeout: 20000 });
+    console.log('panel says:', await panel.getByText(/^On · |Not available|Stopped/).innerText());
+    await panel.screenshot({ path: join(SHOTS, 'p6-live-panel.png') });
+    console.log('canvas:', await yt.evaluate(() => {
+      const c = document.querySelector('[data-grabbr-live] canvas');
+      return c ? { w: c.width, h: c.height, fit: getComputedStyle(document.querySelector('video')).objectFit, canvas: [c.style.left, c.style.top, c.style.width, c.style.height], frame: [c.parentElement.style.width, c.parentElement.style.height] } : null;
+    }));
+    await yt.bringToFront();
+    await yt.waitForTimeout(500);
+    await yt.locator(player).first().screenshot({ path: join(SHOTS, 'p6-live-page-on.png') });
+    await panel.bringToFront();
+    await sw.click();
+    await panel.waitForTimeout(500);
+    console.log('after off, canvas left:', await yt.evaluate(() => !!document.querySelector('[data-grabbr-live]')));
   }
   if (scenario === 'upscale') {
     await markClip(60, 62);

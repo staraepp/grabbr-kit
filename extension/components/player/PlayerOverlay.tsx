@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { OverlayActions, OverlayStore } from '@/lib/content';
 import { timecode } from '@/lib/clip';
+import { useRefraction } from '../refraction';
 
 function Icon({ d, size = 16 }: { d: ReactNode; size?: number }) {
   return (
@@ -43,6 +44,12 @@ const ICONS = {
       <path d="M8.6 15.6 19.5 6.5" />
     </>
   ),
+  live: (
+    <>
+      <path d="M11 4.5 12.6 9l4.4 1.6-4.4 1.6L11 16.7l-1.6-4.5L5 10.6 9.4 9z" />
+      <path d="M17.5 14.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+    </>
+  ),
   pack: (
     <>
       <rect x="4" y="7" width="16" height="12" rx="2.5" />
@@ -59,6 +66,12 @@ export function PlayerOverlay({ store, actions, site }: { store: OverlayStore; a
   const [toastVisible, setToastVisible] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const chevRef = useRef<HTMLButtonElement>(null);
+  // Refraction on hover only (GPU budget). The filter lives in this shadow root, where
+  // Chromium resolves `url(#id)` tree-scoped; without it the CSS blur stays.
+  const [pill, setPill] = useState<HTMLDivElement | null>(null);
+  const [pillHover, setPillHover] = useState(false);
+  const visible = menuOpen || (site === 'youtube' ? !s.controlsHidden : hover);
+  const glass = useRefraction(pill, { enabled: pillHover && visible, radius: 20, bezel: 12, blur: 12, saturate: 180 });
 
   // Show a toast for 1.8s each time a new one arrives.
   useEffect(() => {
@@ -92,9 +105,10 @@ export function PlayerOverlay({ store, actions, site }: { store: OverlayStore; a
 
   if (!s.url) return null;
 
-  const visible = menuOpen || (site === 'youtube' ? !s.controlsHidden : hover);
   const info = s.info;
   const clipLen = info?.clipLength ?? null;
+  const liveOn = s.live.state === 'on' || s.live.state === 'starting';
+  const liveDetail = s.live.state === 'on' ? `On · ${s.live.output}` : s.live.state === 'starting' ? 'Starting…' : s.live.state === 'unavailable' ? 'Not available' : 'Off';
   const markersOn = s.scrubber && s.duration && (s.marks.in !== null || s.marks.out !== null) && visible;
 
   const choose = (kind: 'video' | 'audio' | 'clip' | 'pack') => {
@@ -110,7 +124,7 @@ export function PlayerOverlay({ store, actions, site }: { store: OverlayStore; a
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const shadowActive = (menuRef.current?.getRootNode() as ShadowRoot | undefined)?.activeElement as HTMLButtonElement | null;
     const cur = i >= 0 ? i : items.indexOf(shadowActive as HTMLButtonElement);
@@ -121,7 +135,15 @@ export function PlayerOverlay({ store, actions, site }: { store: OverlayStore; a
   return (
     <div className="grabbr-root">
       <div className={`pill-wrap ${visible ? 'is-visible' : ''}`} ref={menuRef} onKeyDown={onMenuKey}>
-        <div className="pill">
+        <div
+          ref={setPill}
+          className="pill"
+          data-refract={glass.backdropFilter ? 'on' : undefined}
+          style={glass.backdropFilter ? { backdropFilter: glass.backdropFilter } : undefined}
+          onPointerEnter={() => setPillHover(true)}
+          onPointerLeave={() => setPillHover(false)}
+        >
+          {glass.filters}
           <button type="button" className="pill-main" onClick={() => void actions.grab('last')} title="Grab with the last-used settings (⌥⇧Y)">
             <span className="mark">
               <Icon d={ICONS.down} size={14} />
@@ -164,6 +186,18 @@ export function PlayerOverlay({ store, actions, site }: { store: OverlayStore; a
               <span className="menu-icon warm"><Icon d={ICONS.pack} /></span>
               <span className="menu-label">Edit Pack</span>
               <span className="menu-detail">{info?.pack ?? '…'}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={liveOn}
+              className="menu-row"
+              title={s.live.state === 'unavailable' ? s.live.message : 'Experimental: sharpen the video as it plays (WebGPU). Nothing is saved.'}
+              onClick={() => void actions.setLive(!liveOn)}
+            >
+              <span className="menu-icon"><Icon d={ICONS.live} /></span>
+              <span className="menu-label">Live upscale</span>
+              <span className={`menu-detail ${s.live.state === 'unavailable' ? 'warm-text' : ''}`}>{liveDetail}</span>
             </button>
             <p className="menu-foot">Click the pill = last used · ⌥⇧Y</p>
           </div>

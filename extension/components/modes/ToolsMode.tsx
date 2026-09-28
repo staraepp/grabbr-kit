@@ -1,11 +1,14 @@
+import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { isComplete, timecode, type ClipMarks } from '@/lib/clip';
 import type { Capabilities, MarkerDensity, ProbeData, UpscaleOptions } from '@/lib/protocol';
+import type { LiveStatus } from '@/lib/live/upscaler';
 import type { GrabPrefs } from '@/lib/settings';
 import { formatLongDuration, planUpscale, resolveEngine, sourceSize } from '@/lib/upscale';
 import { QuietButton, Segmented, Switch } from '../controls';
 import { CheckIcon, MarkersIcon, PackIcon, StemsIcon, UpscaleIcon } from '../icons';
 import { LiquidGlass } from '../LiquidGlass';
+import { PRESS_SQUISH, SPRING_PRESS } from '../motion';
 import styles from './tools.module.css';
 
 export type ToolKind = 'edit_pack' | 'stems' | 'markers' | 'upscale';
@@ -28,6 +31,8 @@ export function ToolsMode({
   onRun,
   saveLine,
   probe,
+  live,
+  onLive,
 }: {
   prefs: GrabPrefs;
   onPrefs: (fn: (p: GrabPrefs) => GrabPrefs) => void;
@@ -38,6 +43,9 @@ export function ToolsMode({
   onRun: (kind: ToolKind) => void;
   saveLine: ReactNode;
   probe: ProbeData | null;
+  /** Live in-tab upscale state, streamed from the page (null until the page answers). */
+  live: LiveStatus | null;
+  onLive: (on: boolean) => void;
 }) {
   const t = prefs.tools;
   const setTools = (patch: Partial<GrabPrefs['tools']>) => onPrefs((p) => ({ ...p, tools: { ...p.tools, ...patch } }));
@@ -77,10 +85,18 @@ export function ToolsMode({
           <PackItem>{prefs.audio.normalize ? 'WAV 48k' : 'WAV'}</PackItem>
           <PackItem>AE markers</PackItem>
         </ul>
-        <button type="button" className={styles.packButton} disabled={disabled || busy !== null} aria-busy={busy === 'edit_pack' || undefined} onClick={() => onRun('edit_pack')}>
+        <motion.button
+          type="button"
+          className={styles.packButton}
+          disabled={disabled || busy !== null}
+          aria-busy={busy === 'edit_pack' || undefined}
+          onClick={() => onRun('edit_pack')}
+          whileTap={disabled || busy !== null ? undefined : PRESS_SQUISH}
+          transition={SPRING_PRESS}
+        >
           <PackIcon size={18} />
           Build Edit Pack
-        </button>
+        </motion.button>
       </LiquidGlass>
 
       <LiquidGlass variant="glass" radius={22} className="flex flex-col gap-3 p-3.5" as="section" aria-label="Editor tools">
@@ -127,10 +143,33 @@ export function ToolsMode({
           busy={busy === 'upscale'}
           onRun={() => onRun('upscale')}
         />
+        <Switch
+          label="Live upscale in tab"
+          description={liveLine(live)}
+          checked={live?.state === 'on' || live?.state === 'starting'}
+          disabled={live === null}
+          onChange={onLive}
+        />
       </LiquidGlass>
       {saveLine}
     </div>
   );
+}
+
+function liveLine(live: LiveStatus | null): string {
+  if (!live) return 'Waiting for the video page…';
+  switch (live.state) {
+    case 'off':
+      return 'Experimental. Sharpens the video as it plays, on your GPU. Nothing is saved.';
+    case 'starting':
+      return 'Starting…';
+    case 'on':
+      return live.source === live.output
+        ? `On · ${live.source}, sharpened at its own size (it's shown smaller than that)`
+        : `On · ${live.source} → ${live.output} (Anime4K-style, WebGPU)`;
+    case 'unavailable':
+      return live.message;
+  }
 }
 
 function PackItem({ children }: { children: ReactNode }) {

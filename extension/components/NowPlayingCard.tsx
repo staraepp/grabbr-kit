@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cleanTabTitle, formatDuration } from '@/lib/format';
+import { cleanTabTitle, formatDuration, shortError } from '@/lib/format';
 import type { ProbeState } from '@/lib/hooks';
 import type { ActiveTab } from '@/lib/hooks';
 import { PLATFORM_LABEL } from '@/lib/urls';
@@ -44,7 +44,7 @@ export function NowPlayingCard({
   const loading = probe.kind === 'loading' || (!data && probe.kind !== 'error');
 
   return (
-    <LiquidGlass variant="hero" refract radius={24} className="p-3" as="section">
+    <LiquidGlass variant="hero" refract fringe radius={24} className="p-3" as="section">
       <div className="flex gap-3" aria-busy={loading || undefined}>
         <div className={styles.thumb}>
           {data?.thumbnail ? (
@@ -63,9 +63,9 @@ export function NowPlayingCard({
           </p>
           {probe.kind === 'error' ? (
             <div className="mt-1.5 flex items-start gap-2">
-              <p className="flex-1 text-[12px] leading-snug text-warm-text" role="alert">
-                {probe.error.message}
-                {probe.error.hint ? <span className="block text-ink-2">{probe.error.hint}</span> : null}
+              <p className="flex-1 text-[12px] leading-snug text-warm-text" role="alert" title={probe.error.message}>
+                {probe.error.hint ?? shortError(probe.error.message)}
+                {probe.error.hint ? <span className="mt-0.5 block text-[11px] text-ink-2">{shortError(probe.error.message)}</span> : null}
               </p>
               <GhostRound label="Try reading the video again" onClick={onRetry}>
                 <RefreshIcon size={16} />

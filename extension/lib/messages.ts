@@ -33,7 +33,8 @@ export interface BackgroundState {
 export type PanelAction =
   | { type: 'mark'; which: 'in' | 'out'; tabId: number; url: string }
   | { type: 'set-marks'; url: string; marks: ClipMarks; tabId: number | null }
-  | { type: 'seek'; tabId: number; t: number };
+  | { type: 'seek'; tabId: number; t: number }
+  | { type: 'live-upscale'; tabId: number; on: boolean };
 
 export type PanelToBackground =
   | { kind: 'request'; rid: string; msg: HostRequest }

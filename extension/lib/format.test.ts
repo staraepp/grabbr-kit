@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTabTitle, fileName, folderLabel, formatDuration, formatEta, homeFromLogsDir } from './format';
+import { cleanTabTitle, fileName, folderLabel, formatDuration, formatEta, homeFromLogsDir, shortError } from './format';
 import { applyJobEvent, type JobSnapshot } from './protocol';
 
 describe('formatDuration', () => {
@@ -78,5 +78,14 @@ describe('applyJobEvent', () => {
 
   it('ignores events for unknown jobs', () => {
     expect(applyJobEvent([job], { type: 'cancelled', jobId: 'nope' })).toEqual([job]);
+  });
+});
+
+describe('shortError', () => {
+  it('drops the extractor prefix and keeps the first sentence', () => {
+    const raw = "[youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies. See https://github.com/yt-dlp";
+    expect(shortError(raw)).toBe("Sign in to confirm you're not a bot.");
+    expect(shortError('ERROR: Private video')).toBe('Private video');
+    expect(shortError('x'.repeat(200))).toHaveLength(120);
   });
 });

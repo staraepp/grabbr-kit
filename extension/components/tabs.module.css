@@ -1,4 +1,5 @@
 .tabs {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 2px;
@@ -6,6 +7,7 @@
 
 .tab {
   position: relative;
+  z-index: 1;
   min-height: 44px;
   border: 0;
   border-radius: 16px;
@@ -25,15 +27,26 @@
   font-weight: 650;
 }
 
-.pill {
+.goo {
   position: absolute;
   inset: 0;
+  pointer-events: none;
+}
+
+/* White only: the goo threshold keeps colour but not inner shadows. The drop shadow is in the filter. */
+.blob {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
   border-radius: 16px;
   background: #fff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 1px 2px rgba(22, 44, 99, 0.1),
-    0 6px 14px rgba(22, 44, 99, 0.1);
+}
+
+.tail {
+  /* slightly slimmer so the stretched middle necks in like a real drop */
+  top: 3px;
+  height: calc(100% - 6px);
 }
 
 .label {

@@ -179,6 +179,12 @@ export default defineBackground(() => {
         return action.marks;
       case 'seek':
         return sendToTab(action.tabId, { type: 'player:seek', t: action.t });
+      case 'live-upscale':
+        try {
+          return await sendToTab(action.tabId, { type: 'live:set', on: action.on });
+        } catch {
+          throw new UserFacingError('GRABBR can’t see the video player in this tab.', 'Reload the tab once, then try again.');
+        }
     }
   }
 

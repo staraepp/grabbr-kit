@@ -187,6 +187,15 @@ button:focus-visible {
   color: #4a5877;
 }
 
+.menu-detail.warm-text {
+  color: var(--warm-text);
+}
+
+.menu-row[aria-checked='true'] .menu-icon {
+  background: var(--blue);
+  color: #fff;
+}
+
 .menu-foot {
   margin: 4px 6px 2px;
   padding-top: 6px;

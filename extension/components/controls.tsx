@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
 import { useId, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 import styles from './controls.module.css';
-import { SPRING_PRESS, SPRING_TAB } from './motion';
+import { PRESS_SQUISH, SPRING_PRESS, SPRING_TAB } from './motion';
 
 // ---------- Chip ----------
 interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onChange'> {
@@ -113,7 +113,7 @@ export function PrimaryButton({ children, icon, keycap, keycapLabel, disabled, b
       disabled={disabled || busy}
       aria-busy={busy || undefined}
       onClick={onClick}
-      whileTap={disabled ? undefined : { scaleX: 1.03, scaleY: 0.94 }}
+      whileTap={disabled || busy ? undefined : PRESS_SQUISH}
       transition={SPRING_PRESS}
     >
       {icon}

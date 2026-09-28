@@ -1,11 +1,13 @@
-import { AnimatePresence, motion } from 'motion/react';
-import { useId } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { safeId } from '@/lib/displacement';
 import { fileName, formatEta } from '@/lib/format';
 import { isActive, type JobSnapshot } from '@/lib/protocol';
 import { GhostRound, ProgressBar, QuietButton } from './controls';
 import { AlertIcon, AudioIcon, CheckIcon, ChevronIcon, CloseIcon, DownloadIcon, MarkersIcon, PackIcon, RefreshIcon, RevealIcon, StemsIcon, UpscaleIcon } from './icons';
 import { LiquidGlass } from './LiquidGlass';
-import { EASE_OUT } from './motion';
+import { GooFilter } from './Goo';
+import { EASE_OUT, SPRING_MORPH } from './motion';
 import styles from './queue.module.css';
 
 const AUDIO_EXT = /\.(wav|mp3|m4a|aac|flac|opus)$/i;
@@ -72,10 +74,62 @@ function JobTile({ job }: { job: JobSnapshot }) {
   return <span className={styles.tile}>{icon}</span>;
 }
 
+const MELT_MS = 1300;
+
+/** The progress bar melts into a round check pill: the bar drains left while a drop runs ahead
+ *  of it and swells into the pill; the goo filter keeps them joined while they're close. */
+function MeltCheck() {
+  const id = safeId(`melt-${useId()}`);
+  const [width, setWidth] = useState<number | null>(null);
+  const measure = useCallback((el: HTMLDivElement | null) => {
+    if (el) setWidth(el.offsetWidth);
+  }, []);
+  return (
+    <div ref={measure} className={styles.melt} aria-hidden="true" data-melt="">
+      {width ? (
+        <>
+          <GooFilter id={id} blur={3} />
+          <div className={styles.meltGoo} style={{ filter: `url(#${id})` }}>
+            <motion.span className={styles.meltBar} initial={{ scaleX: 1 }} animate={{ scaleX: 0 }} transition={{ duration: 0.5, ease: [0.55, 0, 0.45, 1] }} />
+            <motion.span
+              className={styles.meltDrop}
+              initial={{ x: width - 14, top: 7, width: 14, height: 6 }}
+              animate={{ x: 0, top: 0, width: 62, height: 20 }}
+              transition={SPRING_MORPH}
+            />
+          </div>
+          <motion.span className={styles.meltLabel} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3, duration: 0.2 }}>
+            <CheckIcon size={12} />
+            Done
+          </motion.span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** True for a moment after this row's job finishes while on screen (never for history rows). */
+function useJustFinished(job: JobSnapshot): boolean {
+  const reduce = useReducedMotion();
+  const wasActive = useRef(isActive(job));
+  const [melting, setMelting] = useState(false);
+  useEffect(() => {
+    if (wasActive.current && job.status === 'done' && !reduce) setMelting(true);
+    wasActive.current = isActive(job);
+  }, [job, reduce]);
+  useEffect(() => {
+    if (!melting) return;
+    const t = window.setTimeout(() => setMelting(false), MELT_MS);
+    return () => window.clearTimeout(t);
+  }, [melting]);
+  return melting;
+}
+
 function JobRow({ job, onCancel, onReveal }: { job: JobSnapshot; onCancel: (id: string) => void; onReveal: (path: string) => void }) {
   const name = job.status === 'done' && job.paths[0] ? fileName(job.paths[0]) : job.title;
   const active = isActive(job);
   const failed = job.status === 'error' || job.status === 'interrupted';
+  const melting = useJustFinished(job);
   return (
     <motion.li
       layout="position"
@@ -85,16 +139,20 @@ function JobRow({ job, onCancel, onReveal }: { job: JobSnapshot; onCancel: (id: 
       transition={EASE_OUT}
       className={styles.row}
     >
-      <JobTile job={job} />
+      <JobTile job={melting ? { ...job, status: 'running' } : job} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] font-medium text-ink" title={job.paths[0] ?? job.title}>
           {name}
         </p>
         {active ? (
-          <div className="mt-1.5 flex items-center gap-2">
+          <div className="mt-1.5 flex h-5 items-center gap-2">
             <div className="flex-1">
               <ProgressBar percent={job.percent} label={`${name} progress`} />
             </div>
+          </div>
+        ) : melting ? (
+          <div className="mt-1.5">
+            <MeltCheck />
           </div>
         ) : null}
         <p className={`mt-1 truncate text-[11.5px] ${failed ? 'text-warm-text' : 'text-ink-2'}`} title={statusLine(job)}>

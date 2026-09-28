@@ -41,3 +41,10 @@ export function fileName(path: string): string {
 export function cleanTabTitle(title: string): string {
   return title.replace(/^\(\d+\)\s*/, '').replace(/\s*[-|]\s*(YouTube|TikTok)\s*$/i, '').trim();
 }
+
+/** yt-dlp errors are long ("[youtube] id: Sign in … See https://…"): keep the first sentence. */
+export function shortError(message: string, max = 120): string {
+  const plain = message.replace(/^ERROR:\s*/i, '').replace(/^\[[\w:]+\]\s*[\w-]+:\s*/, '');
+  const first = plain.split(/(?<=\.)\s/)[0] ?? plain;
+  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+}

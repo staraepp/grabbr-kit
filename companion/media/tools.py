@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import functools
-import glob
 import os
 import platform
 import shutil
@@ -57,12 +56,21 @@ def _versions() -> dict[str, str | None]:
 
 
 def detect_topaz() -> dict[str, object]:
-    """Phase 5 does the real check (tvai filters + login). For now: is the app there?"""
-    for app in sorted(glob.glob("/Applications/Topaz*.app")):
-        ffmpeg = os.path.join(app, "Contents", "MacOS", "ffmpeg")
-        if os.access(ffmpeg, os.X_OK):
-            return {"detected": True, "app": os.path.basename(app).removesuffix(".app")}
-    return {"detected": False, "app": None}
+    from media import topaz
+
+    return topaz.detect()
+
+
+def _upscale_capabilities() -> dict[str, object]:
+    from media import upscale
+
+    return {
+        "ncnn": upscale.ncnn_ready("fast"),
+        "ncnnDetailed": upscale.ncnn_ready("detailed"),
+        "torch": upscale.torch_ready("fast"),
+        "torchDetailed": upscale.torch_ready("detailed"),
+        "proresHw": upscale.has_prores_hw(),
+    }
 
 
 def ytdlp_version() -> str:
@@ -96,5 +104,6 @@ def capabilities() -> dict[str, object]:
         "analysis": _importable("librosa"),
         "reverb": _importable("pedalboard") and _importable("soundfile"),
         **_ml_capabilities(),
+        "upscale": _upscale_capabilities(),
         "executable": sys.executable,
     }

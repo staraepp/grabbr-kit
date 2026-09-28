@@ -285,6 +285,31 @@ try {
     await panel.waitForTimeout(500);
     await panel.screenshot({ path: join(SHOTS, 'p4-library.png') });
   }
+  if (scenario === 'upscale') {
+    await markClip(60, 62);
+    await panel.getByRole('tab', { name: 'Tools' }).click();
+    await panel.getByText(/frames · ≈/).waitFor({ timeout: 60000 });
+    await panel.getByRole('heading', { name: 'Upscale' }).scrollIntoViewIfNeeded();
+    await panel.waitForTimeout(400);
+    await panel.screenshot({ path: join(SHOTS, 'p5-upscale.png'), fullPage: true });
+    console.log('estimate:', await panel.getByText(/frames · ≈/).innerText());
+
+    const known = (await newestJob())?.id;
+    await panel.getByRole('button', { name: 'Queue upscale' }).click();
+    const job = await waitForNewJob(known);
+    console.log('upscale job:', job.detail);
+    await waitForStatus(job.id, ['running'], 60000);
+    await new Promise((r) => setTimeout(r, 8000));
+    await panel.getByRole('button', { name: /^Queue(?! upscale)/ }).click().catch(() => {});
+    await panel.waitForTimeout(400);
+    await panel.screenshot({ path: join(SHOTS, 'p5-upscale-running.png') });
+    const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 900000);
+    console.log('upscale', finished.status, finished.detail, finished.paths.map((p) => p.split('/').pop()), finished.error);
+    if (finished.paths[0]) {
+      const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,nb_frames:format=duration', '-of', 'compact', finished.paths[0]]).toString().trim();
+      console.log('ffprobe:', out.replace(/\n/g, ' | '));
+    }
+  }
 } finally {
   await cleanup();
 }

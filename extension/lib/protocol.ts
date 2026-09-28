@@ -60,6 +60,15 @@ export interface DownloadOptions {
 
 export type MarkerDensity = 'every' | 'every2' | 'downbeats';
 
+export interface UpscaleOptions {
+  scale: 2 | 4;
+  format: 'mp4' | 'prores';
+  /** fast = realesr-animevideov3, detailed = upscayl-standard-4x (ncnn) / RealESRGAN_x4plus (torch) */
+  model: 'fast' | 'detailed';
+  /** auto = upscayl-ncnn when built, else PyTorch on MPS */
+  engine: 'auto' | 'ncnn' | 'torch';
+}
+
 /** Options for the Tools jobs (stems, AE markers, Edit Pack). */
 export interface ToolOptions {
   url: string;
@@ -73,6 +82,7 @@ export interface ToolOptions {
   video: { quality: VideoQuality; format: VideoFormat };
   /** Edit Pack WAV at −14 LUFS */
   normalize: boolean;
+  upscale: UpscaleOptions;
 }
 
 export type LibraryFilter = 'all' | 'video' | 'audio' | 'clips' | 'packs';
@@ -134,7 +144,8 @@ export type HostRequest =
   | { type: 'analyze'; url: string }
   | ({ type: 'stems' } & ToolOptions)
   | ({ type: 'markers' } & ToolOptions)
-  | ({ type: 'edit_pack' } & ToolOptions);
+  | ({ type: 'edit_pack' } & ToolOptions)
+  | ({ type: 'upscale' } & ToolOptions);
 
 export type HostRequestType = HostRequest['type'];
 
@@ -143,13 +154,25 @@ export interface ToolInfo {
   version: string | null;
 }
 
+export interface TopazInfo {
+  detected: boolean;
+  app: string | null;
+  version?: string | null;
+  /** false until the command-line path has been verified on this Mac */
+  usable: boolean;
+  reason?: string;
+  licence?: 'floating' | 'account' | 'unknown';
+  models?: number;
+  modelsDownloaded?: number;
+}
+
 export interface Capabilities {
   python: string;
   arch: string;
   ytdlp: string;
   ffmpeg: ToolInfo | null;
   deno: ToolInfo | null;
-  topaz: { detected: boolean; app: string | null };
+  topaz: TopazInfo;
   /** librosa installed (BPM/key) */
   analysis?: boolean;
   /** pedalboard installed (reverb) */
@@ -160,6 +183,7 @@ export interface Capabilities {
   downbeats?: boolean;
   /** PySceneDetect + OpenCV installed */
   scenes?: boolean;
+  upscale?: { ncnn: boolean; ncnnDetailed: boolean; torch: boolean; torchDetailed: boolean; proresHw: boolean };
   executable: string;
 }
 
@@ -192,6 +216,8 @@ export interface ProbeData {
   defaultSubtitle: string | null;
   resolutions: number[];
   fps: number;
+  /** portrait video (Shorts, TikTok) */
+  vertical?: boolean;
   isLive: boolean;
 }
 
@@ -218,10 +244,11 @@ export interface ResultDataMap {
   stems: { jobId: string; recents: string[] };
   markers: { jobId: string; recents: string[] };
   edit_pack: { jobId: string; recents: string[] };
+  upscale: { jobId: string; recents: string[] };
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted';
-export type JobKind = 'download' | 'update_ytdlp' | 'stems' | 'markers' | 'edit_pack';
+export type JobKind = 'download' | 'update_ytdlp' | 'stems' | 'markers' | 'edit_pack' | 'upscale';
 
 export interface ErrorInfo {
   message: string;

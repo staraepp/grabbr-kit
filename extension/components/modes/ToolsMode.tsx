@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
 import { isComplete, timecode, type ClipMarks } from '@/lib/clip';
-import type { Capabilities, MarkerDensity } from '@/lib/protocol';
+import type { Capabilities, MarkerDensity, ProbeData, UpscaleOptions } from '@/lib/protocol';
 import type { GrabPrefs } from '@/lib/settings';
+import { formatLongDuration, planUpscale, resolveEngine, sourceSize } from '@/lib/upscale';
 import { QuietButton, Segmented, Switch } from '../controls';
-import { CheckIcon, MarkersIcon, PackIcon, StemsIcon } from '../icons';
+import { CheckIcon, MarkersIcon, PackIcon, StemsIcon, UpscaleIcon } from '../icons';
 import { LiquidGlass } from '../LiquidGlass';
 import styles from './tools.module.css';
 
-export type ToolKind = 'edit_pack' | 'stems' | 'markers';
+export type ToolKind = 'edit_pack' | 'stems' | 'markers' | 'upscale';
+
+const ENGINE_LABEL = { ncnn: 'upscayl-ncnn', torch: 'PyTorch MPS' } as const;
 
 const DENSITIES: readonly { value: MarkerDensity; label: string; title: string }[] = [
   { value: 'every', label: 'Every beat', title: 'A marker on every beat, bars labelled' },
@@ -24,6 +27,7 @@ export function ToolsMode({
   busy,
   onRun,
   saveLine,
+  probe,
 }: {
   prefs: GrabPrefs;
   onPrefs: (fn: (p: GrabPrefs) => GrabPrefs) => void;
@@ -33,6 +37,7 @@ export function ToolsMode({
   busy: ToolKind | null;
   onRun: (kind: ToolKind) => void;
   saveLine: ReactNode;
+  probe: ProbeData | null;
 }) {
   const t = prefs.tools;
   const setTools = (patch: Partial<GrabPrefs['tools']>) => onPrefs((p) => ({ ...p, tools: { ...p.tools, ...patch } }));
@@ -84,7 +89,7 @@ export function ToolsMode({
           title="Stems"
           sub={stemsReady ? 'Vocals + instrumental · runs on your Mac' : 'Needs the stem model. Run ./install.sh again.'}
           action={
-            <QuietButton onClick={() => onRun('stems')} disabled={disabled || busy !== null || !stemsReady} aria-busy={busy === 'stems' || undefined}>
+            <QuietButton onClick={() => onRun('stems')} disabled={disabled || busy !== null || !stemsReady} aria-busy={busy === 'stems' || undefined} aria-label="Split stems">
               Split
             </QuietButton>
           }
@@ -96,7 +101,7 @@ export function ToolsMode({
           title="AE markers"
           sub=".jsx + copy to AE Inbox"
           action={
-            <QuietButton onClick={() => onRun('markers')} disabled={disabled || busy !== null} aria-busy={busy === 'markers' || undefined}>
+            <QuietButton onClick={() => onRun('markers')} disabled={disabled || busy !== null} aria-busy={busy === 'markers' || undefined} aria-label="Export AE markers">
               Export
             </QuietButton>
           }
@@ -110,6 +115,18 @@ export function ToolsMode({
           onChange={(sceneCuts) => setTools({ sceneCuts })}
         />
         {caps?.downbeats === false ? <p className="text-[11.5px] text-warm-text">Downbeats are guessed (every 4th beat) until install.sh adds beat_this.</p> : null}
+        <div className={styles.divider} />
+        <UpscaleSection
+          options={t.upscale}
+          onChange={(patch) => setTools({ upscale: { ...t.upscale, ...patch } })}
+          caps={caps}
+          probe={probe}
+          quality={prefs.video.quality}
+          seconds={onClip && marks.in !== null && marks.out !== null ? marks.out - marks.in : (probe?.duration ?? null)}
+          disabled={disabled || busy !== null}
+          busy={busy === 'upscale'}
+          onRun={() => onRun('upscale')}
+        />
       </LiquidGlass>
       {saveLine}
     </div>
@@ -135,5 +152,109 @@ function ToolRow({ icon, title, sub, action, warm }: { icon: ReactNode; title: s
       </div>
       {action}
     </div>
+  );
+}
+
+function UpscaleSection({
+  options,
+  onChange,
+  caps,
+  probe,
+  quality,
+  seconds,
+  disabled,
+  busy,
+  onRun,
+}: {
+  options: UpscaleOptions;
+  onChange: (patch: Partial<UpscaleOptions>) => void;
+  caps: Capabilities | undefined;
+  probe: ProbeData | null;
+  quality: GrabPrefs['video']['quality'];
+  seconds: number | null;
+  disabled: boolean;
+  busy: boolean;
+  onRun: () => void;
+}) {
+  const up = caps?.upscale;
+  const engine = resolveEngine(options, up);
+  const bothEngines = !!up && (up.ncnn || up.ncnnDetailed) && (up.torch || up.torchDetailed);
+  const best = probe?.resolutions.length ? Math.max(...probe.resolutions) : 720;
+  const short = quality === 'best' ? best : Math.min(Number(quality), best);
+  const plan = engine && seconds ? planUpscale(options, engine, { ...sourceSize(short, !!probe?.vertical), fps: probe?.fps ?? 30, duration: seconds }) : null;
+  const topaz = caps?.topaz;
+
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="upscale-title">
+      <div className="flex items-center gap-3">
+        <span className={styles.tile}>
+          <UpscaleIcon size={19} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 id="upscale-title" className="text-[13.5px] font-semibold text-ink">
+            Upscale
+          </h3>
+          <p className="text-[11.5px] leading-snug text-ink-2">Background job · can take a while</p>
+        </div>
+        <QuietButton onClick={onRun} disabled={disabled || !engine || !!plan?.tooBig} aria-busy={busy || undefined} aria-label="Queue upscale">
+          Queue
+        </QuietButton>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Segmented<'2' | '4'>
+          label="Upscale factor"
+          value={String(options.scale) as '2' | '4'}
+          options={[
+            { value: '2', label: '2×' },
+            { value: '4', label: '4×' },
+          ]}
+          onChange={(v) => onChange({ scale: v === '4' ? 4 : 2 })}
+        />
+        <Segmented<UpscaleOptions['format']>
+          label="Upscale output format"
+          value={options.format}
+          options={[
+            { value: 'mp4', label: 'MP4', title: 'H.264, high bitrate' },
+            { value: 'prores', label: 'ProRes', title: up?.proresHw ? 'ProRes 422 on the Apple media engine' : 'ProRes 422 (software encoder)' },
+          ]}
+          onChange={(format) => onChange({ format })}
+        />
+      </div>
+      <Segmented<UpscaleOptions['model']>
+        label="Upscale model"
+        value={options.model}
+        options={[
+          { value: 'fast', label: 'Fast', title: 'realesr-animevideov3: clean edges, quick' },
+          { value: 'detailed', label: 'Detailed', title: 'Real-ESRGAN x4plus class: restores texture, much slower' },
+        ]}
+        onChange={(model) => onChange({ model })}
+      />
+      {bothEngines ? (
+        <Segmented<UpscaleOptions['engine']>
+          label="Upscale engine"
+          value={options.engine}
+          options={[
+            { value: 'auto', label: 'Auto', title: 'upscayl-ncnn when built, else PyTorch' },
+            { value: 'ncnn', label: 'ncnn', title: 'upscayl-ncnn (Vulkan on Metal), built for arm64' },
+            { value: 'torch', label: 'MPS', title: 'Real-ESRGAN in PyTorch on the Apple GPU' },
+          ]}
+          onChange={(engine) => onChange({ engine })}
+        />
+      ) : null}
+      <p className="num text-[11.5px] leading-snug text-ink-2" aria-live="polite">
+        {!engine
+          ? 'No upscaler for this model/engine yet. Run ./install.sh.'
+          : plan?.tooBig
+            ? `${plan.width}×${plan.height} is bigger than 8K. Pick 2× or a lower quality in the Video tab.`
+            : plan
+              ? `${short}p → ${Math.min(plan.width, plan.height)}p · ${plan.frames.toLocaleString()} frames · ≈ ${formatLongDuration(plan.seconds)} on ${ENGINE_LABEL[engine]}`
+              : `${short}p → ${short * options.scale}p on ${ENGINE_LABEL[engine]}`}
+      </p>
+      {topaz?.detected ? (
+        <p className="text-[11px] leading-snug text-ink-2" title={topaz.reason}>
+          {topaz.app?.replace(/\.app$/, '')} {topaz.version ?? ''} found{topaz.usable ? '' : ` · off: ${topaz.reason ?? 'not verified yet'}`}
+        </p>
+      ) : null}
+    </section>
   );
 }

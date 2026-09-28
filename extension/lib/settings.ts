@@ -3,7 +3,7 @@
  */
 import { browser } from 'wxt/browser';
 import { audioShortLabel } from './audio';
-import { DEFAULT_AUDIO, type AudioOptions, type MarkerDensity, type Mode, type SubsMode, type VideoFormat, type VideoQuality } from './protocol';
+import { DEFAULT_AUDIO, type AudioOptions, type MarkerDensity, type Mode, type UpscaleOptions, type SubsMode, type VideoFormat, type VideoQuality } from './protocol';
 
 export type DestChoice = { kind: 'ask' } | { kind: 'folder'; path: string };
 
@@ -25,9 +25,11 @@ export interface ToolPrefs {
   sceneCuts: boolean;
   /** Tools work on the clip (when In/Out are set) or the whole video */
   source: 'clip' | 'video';
+  upscale: UpscaleOptions;
 }
 
-export const DEFAULT_TOOLS: ToolPrefs = { density: 'every', sceneCuts: true, source: 'clip' };
+export const DEFAULT_UPSCALE: UpscaleOptions = { scale: 2, format: 'mp4', model: 'fast', engine: 'auto' };
+export const DEFAULT_TOOLS: ToolPrefs = { density: 'every', sceneCuts: true, source: 'clip', upscale: DEFAULT_UPSCALE };
 
 /** What ⌥⇧Y and the player pill reuse: the last grab that actually started. */
 export interface LastGrab {
@@ -58,7 +60,7 @@ export const STORAGE_KEYS = {
 
 // `audio` gained fields in Phase 3: fill in whatever an older save lacks.
 export function normalizePrefs(saved: Partial<GrabPrefs> | undefined): GrabPrefs {
-  return { ...DEFAULT_PREFS, ...saved, audio: { ...DEFAULT_AUDIO, ...saved?.audio }, tools: { ...DEFAULT_TOOLS, ...saved?.tools } };
+  return { ...DEFAULT_PREFS, ...saved, audio: { ...DEFAULT_AUDIO, ...saved?.audio }, tools: { ...DEFAULT_TOOLS, ...saved?.tools, upscale: { ...DEFAULT_UPSCALE, ...saved?.tools?.upscale } } };
 }
 
 export function normalizeLastGrab(saved: LastGrab | undefined | null): LastGrab | null {

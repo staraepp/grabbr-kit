@@ -273,6 +273,7 @@ export function App() {
                       busy={toolBusy}
                       onRun={(kind) => void runTool(kind)}
                       saveLine={saveLine}
+                      probe={probeData}
                     />
                   ) : mode === 'tools' ? (
                     <Placeholder icon={<PackIcon size={20} />} text="Open a YouTube or TikTok video to use the tools." />

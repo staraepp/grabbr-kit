@@ -69,6 +69,7 @@ export function buildToolRequest(opts: {
     sceneCuts: prefs.tools.sceneCuts,
     video: prefs.video,
     normalize: prefs.audio.normalize,
+    upscale: prefs.tools.upscale,
   };
 }
 

@@ -81,6 +81,7 @@ class Host:
             "stems": self.on_stems,
             "markers": self.on_markers,
             "edit_pack": self.on_edit_pack,
+            "upscale": self.on_upscale,
         }
         # handlers that may block (network, dialogs) run on the request pool
         self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify", "waveform", "library_query", "library_delete"}
@@ -165,7 +166,7 @@ class Host:
         self.jobs.submit(run_download, job, spec, dest, self.registry, msg)
         return {"jobId": job.id, "recents": folders.recents()}
 
-    def _tool_job(self, kind: Literal["stems", "markers", "edit_pack"], msg: dict[str, Any]) -> dict[str, Any]:
+    def _tool_job(self, kind: Literal["stems", "markers", "edit_pack", "upscale"], msg: dict[str, Any]) -> dict[str, Any]:
         from jobs import tools
         from jobs.toolspec import parse_tool_request
 
@@ -177,6 +178,8 @@ class Host:
         settings = {"tool": kind, **spec.settings()}
         if kind == "stems":
             self.jobs.submit(tools.run_stems, job, spec.url, dest, spec.clip, self.registry, settings)
+        elif kind == "upscale":
+            self.jobs.submit(tools.run_upscale, job, spec, dest, self.registry, settings)
         elif kind == "markers":
             self.jobs.submit(tools.run_markers, job, spec.url, dest, spec.clip, spec.density, spec.scene_cuts, self.registry, settings)
         else:
@@ -194,6 +197,9 @@ class Host:
 
     def on_edit_pack(self, msg: dict[str, Any]) -> dict[str, Any]:
         return self._tool_job("edit_pack", msg)
+
+    def on_upscale(self, msg: dict[str, Any]) -> dict[str, Any]:
+        return self._tool_job("upscale", msg)
 
     def on_cancel(self, msg: dict[str, Any]) -> dict[str, Any]:
         job_id = msg.get("jobId")

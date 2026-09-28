@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from markers.build import DENSITIES, Density
 from media.formats import VIDEO_FORMATS, VIDEO_QUALITIES, InvalidRequest, VideoFormat, VideoQuality
@@ -20,9 +20,16 @@ class ToolSpec:
     quality: VideoQuality = "1080"
     video_format: VideoFormat = "mp4_h264"
     normalize: bool = True
+    scale: Literal[2, 4] = 2
+    upscale_format: Literal["mp4", "prores"] = "mp4"
+    model: Literal["fast", "detailed"] = "fast"
+    engine: Literal["auto", "ncnn", "torch"] = "auto"
 
     def describe(self, kind: str) -> str:
         where = f"Clip {self.clip.duration:.1f}s" if self.clip else "Whole video"
+        if kind == "upscale":
+            fmt = "ProRes 422" if self.upscale_format == "prores" else "MP4"
+            return f"Upscale {self.scale}× · {self.model} · {fmt} · {where}"
         if kind == "stems":
             return f"Stems · vocals + instrumental · {where}"
         dens = {"every": "every beat", "every2": "every 2nd beat", "downbeats": "downbeats"}[self.density]
@@ -38,6 +45,7 @@ class ToolSpec:
             "range": {"start": self.clip.start, "end": self.clip.end} if self.clip else None,
             "density": self.density, "sceneCuts": self.scene_cuts,
             "video": {"quality": self.quality, "format": self.video_format}, "normalize": self.normalize,
+            "upscale": {"scale": self.scale, "format": self.upscale_format, "model": self.model, "engine": self.engine},
         }
 
 
@@ -57,8 +65,18 @@ def parse_tool_request(msg: dict[str, Any]) -> ToolSpec:
     fmt = video.get("format", "mp4_h264")
     if quality not in VIDEO_QUALITIES or fmt not in VIDEO_FORMATS:
         raise InvalidRequest("Invalid video options")
+    up = msg.get("upscale") or {}
+    if not isinstance(up, dict):
+        raise InvalidRequest("upscale options must be an object")
+    scale = up.get("scale", 2)
+    up_fmt = up.get("format", "mp4")
+    model = up.get("model", "fast")
+    engine = up.get("engine", "auto")
+    if scale not in (2, 4) or isinstance(scale, bool) or up_fmt not in ("mp4", "prores") or model not in ("fast", "detailed") or engine not in ("auto", "ncnn", "torch"):
+        raise InvalidRequest("Invalid upscale options")
     return ToolSpec(
         url=url, clip=clip, density=cast(Density, density), scene_cuts=bool(msg.get("sceneCuts", True)),
         quality=cast(VideoQuality, quality), video_format=cast(VideoFormat, fmt), normalize=bool(msg.get("normalize", True)),
+        scale=scale, upscale_format=up_fmt, model=model, engine=engine,
     )
 

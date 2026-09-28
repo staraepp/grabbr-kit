@@ -105,6 +105,7 @@ def summarize(info: dict[str, Any], url: SupportedUrl) -> dict[str, Any]:
         "defaultSubtitle": default_subtitle(subs, info.get("language")),
         "resolutions": resolutions(info),
         "fps": best_fps(info),
+        "vertical": (info.get("height") or 0) > (info.get("width") or 0),
         "isLive": bool(info.get("is_live")),
     }
 

@@ -30,10 +30,11 @@ from analysis.scenes import Cancelled as ScenesCancelled
 from analysis.scenes import scene_cuts
 from jobs.download import ProgressTracker, fail_or_cancel, fetch_media, grab, unique_path
 from jobs.registry import Job, JobRegistry
+from jobs.toolspec import ToolSpec
 from markers import inbox
 from markers.build import Density, all_markers
 from markers.jsx import render_jsx
-from media import thumbs
+from media import thumbs, upscale
 from media.audiofx import AudioFx
 from media.formats import DownloadSpec, VideoFormat, VideoQuality, base_options
 from media.naming import sanitize_component, truncate_utf8
@@ -383,3 +384,43 @@ def run_edit_pack(
         shutil.rmtree(paths.tmp_dir() / job.id, ignore_errors=True)
         if folder is not None and not done:
             shutil.rmtree(folder, ignore_errors=True)  # we created it this run; don't leave half a pack
+
+
+# ---------------------------------------------------------------- upscale
+
+def run_upscale(job: Job, spec: ToolSpec, dest: str, registry: JobRegistry, settings: dict[str, Any]) -> None:
+    """Grab the video (clip or whole), upscale it frame by frame, re-encode with its audio."""
+    if not registry.start(job):
+        return
+    work = paths.tmp_dir() / job.id
+    try:
+        upscale.pick_engine(spec.engine, spec.model)  # fail fast, before downloading anything
+        src = fetch_media(job, video_spec(spec.url, spec.clip, spec.quality, "mp4_h264"), str(work / "src"), registry, span=(0.0, 8.0),
+                          suffix=clip_suffix(spec.clip) if spec.clip else "")
+        meta = Meta(src.title, src.uploader, src.video_id)
+        _, ext = upscale.encoder_args(spec.upscale_format, prores_hw=False)
+        out_tmp = work / f"upscaled.{ext}"
+
+        def report(stage: str, fraction: float, eta: float | None) -> None:
+            registry.progress(job, stage, 8.0 + 92.0 * fraction, eta)
+
+        try:
+            notes = upscale.upscale_video(
+                Path(src.files[0]), out_tmp, scale=spec.scale, fmt=spec.upscale_format, model=spec.model,
+                engine=spec.engine, work=work / "frames", cancel=job.cancel_event, report=report,
+            )
+        except upscale.Cancelled as exc:
+            raise DownloadCancelled("cancelled") from exc
+        log.info("upscale %s: %s", job.id, notes)
+        target = unique_path(dest, f"{Path(src.files[0]).stem} (upscaled {spec.scale}x)", ext)
+        shutil.move(str(out_tmp), target)
+        registry.update_meta(job, detail=f"{job.detail} · {notes['size']} · {notes['engine']}")
+        _record(job, "upscale", spec.url, meta, [target], settings, analysis_cache.load(spec.url))
+        registry.finish(job, [target])
+        mac.notify("GRABBR", f"Upscale ready: {os.path.basename(target)}")
+    except BaseException as exc:  # noqa: BLE001
+        fail_or_cancel(job, registry, exc)
+        if not isinstance(exc, Exception):
+            raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

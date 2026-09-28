@@ -42,7 +42,8 @@ companion/            Python 3.12 native messaging host (runs from ~/.grabbr/hos
   security.py folders.py mac.py protocol.py
   tests/              pytest
 scripts/drive_host.py talk to the installed host like Chrome does
-install.sh uninstall.sh
+install.sh            also builds upscayl-ncnn for arm64 (--rebuild-upscaler) and fetches pinned models
+uninstall.sh
 ```
 
 ## Tests
@@ -58,6 +59,7 @@ node scripts/tiktok-smoke.mjs                                   # pill + playhea
 E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs audio  # BPM/key chips + slowed/reverb WAV at −14 LUFS
 ~/.grabbr/venv/bin/python scripts/drive_host.py analyze URL      # BPM / key / beats as JSON
 E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs tools  # clip -> Edit Pack via the Tools tab
+E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs upscale  # 2 s clip upscaled 2x
 ~/.grabbr/venv/bin/python scripts/drive_host.py stems URL --dest DIR --start 30 --end 60
 ~/.grabbr/venv/bin/python scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio
 ```

@@ -19,7 +19,7 @@ GRABBR_HOME="$HOME/.grabbr"
 HOST_NAME="fun.staraep.grabbr"
 NM_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
 MODE="copy"
-[[ "${1:-}" == "--link" ]] && MODE="link"
+[[ " $* " == *" --link "* ]] && MODE="link"
 
 step() { print -P "\n%F{blue}%B==>%b%f %B$*%b"; }
 ok()   { print -P "  %F{green}✓%f $*"; }
@@ -136,14 +136,88 @@ JSON
 "$VENV/bin/python" -m json.tool "$MANIFEST" >/dev/null || fail "manifest isn't valid JSON"
 ok "$MANIFEST"
 
-step "Topaz Video (optional, Phase 5)"
-TOPAZ=(/Applications/Topaz*.app(N))
+step "Upscaler: upscayl-ncnn built from source for arm64 (no Rosetta, ever)"
+# Pinned sources. Never the 2022 realesrgan-ncnn-vulkan zip.
+UPSCAYL_NCNN_COMMIT=0beb39028a0ddd83250e845b4c3333c0675e3b97   # upscayl/upscayl-ncnn (AGPL-3.0)
+UPSCAYL_APP_COMMIT=a00d55fee90e0f9435d5eaa86e76700df8199af8    # upscayl/upscayl resources/models
+CUSTOM_MODELS_COMMIT=4b6d2cfa59c7442af115dfc6e50fd8d7d40b96ef  # upscayl/custom-models
+UPSCAYL_BIN="$GRABBR_HOME/bin/upscayl-bin"
+REBUILD=0; [[ " $* " == *" --rebuild-upscaler "* ]] && REBUILD=1
+
+build_upscayl() {
+  local src="$GRABBR_HOME/build/upscayl-ncnn" libomp
+  for formula in libomp glslang molten-vk vulkan-headers; do
+    brew list --versions "$formula" >/dev/null 2>&1 || brew install "$formula"
+  done
+  require_arm64 "MoltenVK" "$(brew --prefix molten-vk)/lib/libMoltenVK.a"
+  require_arm64 "glslangValidator" "$(brew --prefix glslang)/bin/glslangValidator"
+  rm -rf "$src"; mkdir -p "${src:h}"
+  git clone --quiet https://github.com/upscayl/upscayl-ncnn.git "$src" || return 1
+  git -C "$src" checkout --quiet "$UPSCAYL_NCNN_COMMIT" || return 1
+  # submodules use git@ URLs; fetch them over https
+  git -C "$src" -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --recursive --depth 1 --quiet || return 1
+  libomp="$(brew --prefix libomp)"
+  cmake -S "$src/src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DUSE_STATIC_MOLTENVK=ON \
+    -DOpenMP_C_FLAGS="-Xclang -fopenmp -I$libomp/include" -DOpenMP_CXX_FLAGS="-Xclang -fopenmp -I$libomp/include" \
+    -DOpenMP_C_LIB_NAMES=omp -DOpenMP_CXX_LIB_NAMES=omp -DOpenMP_omp_LIBRARY="$libomp/lib/libomp.a" \
+    -DVulkan_INCLUDE_DIR="$(brew --prefix vulkan-headers)/include" \
+    -DVulkan_LIBRARY="$(brew --prefix molten-vk)/lib/libMoltenVK.a" >"$src/cmake.log" 2>&1 || return 1
+  cmake --build "$src/build" -j "$(sysctl -n hw.ncpu)" >"$src/build.log" 2>&1 || return 1
+  # arm64 and nothing else, statically linked MoltenVK (only system frameworks at runtime)
+  [[ "$(lipo -archs "$src/build/upscayl-bin")" == "arm64" ]] || { warn "built binary is '$(lipo -archs "$src/build/upscayl-bin")', not arm64"; return 1; }
+  install -m 755 "$src/build/upscayl-bin" "$UPSCAYL_BIN"
+}
+
+if [[ -x "$UPSCAYL_BIN" && "$(lipo -archs "$UPSCAYL_BIN" 2>/dev/null)" == "arm64" && $REBUILD == 0 ]]; then
+  ok "upscayl-bin: arm64 (already built; ./install.sh --rebuild-upscaler to rebuild)"
+elif build_upscayl; then
+  ok "upscayl-bin: built from upscayl-ncnn@${UPSCAYL_NCNN_COMMIT:0:7}, lipo -archs = $(lipo -archs "$UPSCAYL_BIN")"
+else
+  rm -f "$UPSCAYL_BIN"
+  warn "upscayl-ncnn build failed (logs in $GRABBR_HOME/build/upscayl-ncnn). GRABBR will upscale with PyTorch on MPS instead."
+fi
+
+# Models: fetched by exact commit and checked against their git blob hashes.
+UPSCAYL_MODELS="$GRABBR_HOME/models/upscayl"
+mkdir -p "$UPSCAYL_MODELS"
+fetch_model() {  # repo commit path blob-sha
+  local target="$UPSCAYL_MODELS/${3:t}"
+  [[ -f "$target" && "$(git hash-object "$target")" == "$4" ]] && return 0
+  curl -fsSL --retry 2 -o "$target.part" "https://raw.githubusercontent.com/$1/$2/$3" || return 1
+  [[ "$(git hash-object "$target.part")" == "$4" ]] || { rm -f "$target.part"; warn "${3:t}: checksum mismatch"; return 1; }
+  mv "$target.part" "$target"
+}
+models_ok=1
+fetch_model upscayl/custom-models "$CUSTOM_MODELS_COMMIT" models/realesr-animevideov3-x2.param 42e774841c35c8bf0ffeb215bb40c61d4868be16 || models_ok=0
+fetch_model upscayl/custom-models "$CUSTOM_MODELS_COMMIT" models/realesr-animevideov3-x2.bin 20691050e279557160fbef5fa3f45fafeeac5402 || models_ok=0
+fetch_model upscayl/custom-models "$CUSTOM_MODELS_COMMIT" models/realesr-animevideov3-x4.param 5b922cc388374b1152e01fa633bcab80b2448dae || models_ok=0
+fetch_model upscayl/custom-models "$CUSTOM_MODELS_COMMIT" models/realesr-animevideov3-x4.bin 20691050e279557160fbef5fa3f45fafeeac5402 || models_ok=0
+fetch_model upscayl/upscayl "$UPSCAYL_APP_COMMIT" resources/models/upscayl-standard-4x.param d14d62ebb815bdd522ed112e67695b3377f86ca0 || models_ok=0
+fetch_model upscayl/upscayl "$UPSCAYL_APP_COMMIT" resources/models/upscayl-standard-4x.bin 5cea94783710c25d6fffa9fe9b59999498aec3d4 || models_ok=0
+(( models_ok )) && ok "upscale models: realesr-animevideov3 x2/x4 (fast), upscayl-standard-4x (detailed)" \
+  || warn "some upscale models didn't download; run ./install.sh again"
+
+# PyTorch/MPS engine weights (official Real-ESRGAN releases, sha256-pinned). The fallback when
+# upscayl-bin is missing, and a choice in the panel (it measured ~2x faster for "Detailed" on an M2 Pro).
+"$VENV/bin/python" "$HOST_DIR/prefetch_models.py" --upscale-fallback | sed 's/^/  /' || warn "PyTorch upscale weights didn't download"
+
+step "Topaz Video (optional)"
+TOPAZ=(/Applications/Topaz*Video*.app(N))
 if (( ${#TOPAZ} )); then
   for app in $TOPAZ; do
-    if [[ -x "$app/Contents/MacOS/ffmpeg" ]]; then ok "found ${app:t} (checked properly in Phase 5)"; fi
+    if [[ -x "$app/Contents/MacOS/ffmpeg" ]]; then
+      archs="$(lipo -archs "$app/Contents/MacOS/ffmpeg")"
+      [[ " $archs " == *" arm64 "* ]] || { warn "${app:t}: ffmpeg is '$archs' (no arm64); ignored (no Rosetta)"; continue; }
+      if "$app/Contents/MacOS/ffmpeg" -hide_banner -filters 2>/dev/null | grep -q tvai_up; then
+        ok "${app:t} $(defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null): ffmpeg $archs with tvai filters (see the panel for its status)"
+      else
+        warn "${app:t}: bundled ffmpeg has no tvai filters (CLI removed in this version)"
+      fi
+    fi
   done
 else
-  ok "not installed (fine: Real-ESRGAN will be the upscaler)"
+  ok "not installed (fine: Real-ESRGAN is the upscaler)"
 fi
 
 step "Self-test: hello through the host"

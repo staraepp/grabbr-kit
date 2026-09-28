@@ -35,6 +35,14 @@ last push 2026-04-11, not archived]:
     can move when brew upgrades. Output binary: upscayl-bin (UNVERIFIED name for
     current master). Models are not in this repo; they ship with the Upscayl
     app repo (UNVERIFIED list).
+VERIFIED-LOCAL 2026-09-28 (Phase 5): builds without the LunarG SDK using Homebrew
+  arm64 bottles: molten-vk 1.4.2 ships a static lib/libMoltenVK.a, so
+  -DUSE_STATIC_MOLTENVK=ON -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.a
+  -DVulkan_INCLUDE_DIR=$(brew --prefix vulkan-headers)/include works; binary is
+  upscayl-bin, lipo -archs = arm64, links only system frameworks. Upscayl's app
+  repo now ships upscayl-*/remacri/ultrasharp/... models (no realesrgan-x4plus);
+  realesr-animevideov3-x2/x3/x4 live in upscayl/custom-models. ncnn+MoltenVK
+  measured ~2x slower than PyTorch MPS for RRDB models on the M2 Pro.
 Fallback risk: the `realesrgan` PyPI package (0.3.0) depends on basicsr, which
 has historically broken on newer torchvision (functional_tensor import).
 UNVERIFIED on current torch; test in Phase 5 before relying on it.

@@ -10,8 +10,8 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
 | 2. Clip + player pill + Library | done |
 | 3. Audio tools + BPM/key | done |
 | 4. Stems + AE markers + Edit Pack | done |
-| 5. Upscale | next |
-| 6. Liquid glass + goo + live upscale | – |
+| 5. Upscale | done (Topaz: waiting for your OK, see below) |
+| 6. Liquid glass + goo + live upscale | next |
 
 ## Phase 1: what exists
 
@@ -109,6 +109,50 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - Edit Pack 0:43–0:58 through the panel: MP4 of 375 frames at 25 fps (15.000 s), WAV 15.000 s at −14.0 LUFS, 29 beats, 8 cuts, inbox entry
   - the `.jsx` runs against a mock AE in node: comp-time offsets, clipping to in/out, and a second run replaces rather than duplicates
 - Screenshots: `docs/screens/p4-*.png`.
+
+## Phase 5: what exists
+
+- **upscayl-ncnn built from source** by `install.sh`
+  - pinned commit `0beb390`; submodules fetched over https
+  - uses the Homebrew arm64 bottles `molten-vk` (which ships a static `libMoltenVK.a`), `vulkan-headers`, `glslang` and `libomp`. No LunarG SDK and no sudo are needed. This is a deviation from the refs recipe, which assumed the SDK `.dmg`.
+  - output: `~/.grabbr/bin/upscayl-bin`, with **`lipo -archs` = `arm64`**. It links only system frameworks.
+  - builds in ~35 s; `--rebuild-upscaler` forces a rebuild
+- **Models**, pinned by commit and verified with `git hash-object`
+  - "Fast": `realesr-animevideov3-x2/x4` from upscayl/custom-models
+  - "Detailed": `upscayl-standard-4x` from the Upscayl app. **Note:** no ncnn `realesrgan-x4plus` exists anywhere except the banned 2022 zip. upscayl-standard-4x is Upscayl's bundled RRDB general model (same size and architecture as x4plus).
+- **PyTorch/MPS engine** (`media/esrgan_nets.py`)
+  - SRVGGNetCompact + RRDBNet written in plain PyTorch
+  - loads the official `realesr-animevideov3.pth` and `RealESRGAN_x4plus.pth` (sha256-pinned) with `strict=True`
+  - the `realesrgan`/`basicsr` pip packages aren't used: basicsr imports a torchvision module that newer versions removed
+  - fp16, tiled at 256 px
+- **Pipeline** (`media/upscale.py`)
+  - ffmpeg decodes to raw frames at constant fps → batches of PNG (disk-bounded) → engine → raw into the encoder with `-map 1:a:0?`
+  - cancel kills every subprocess; the work dir is removed
+  - progress shows ETA
+- **Measured on this M2 Pro** (720p → 2×, seconds per frame)
+
+  | Model | upscayl-ncnn | PyTorch MPS |
+  |---|---|---|
+  | Fast | ~0.8 | 0.45 |
+  | Detailed | 17.5 | 7.8 |
+
+  "Auto" stays ncnn because the blueprint says so. The panel has an engine switch (Auto / ncnn / MPS). **Consider making MPS the default for "Detailed".** Output quality matches between the two engines.
+- **Tools tab Upscale section** (per the mockup)
+  - 2×/4×, MP4/ProRes, Fast/Detailed, engine
+  - a live estimate, e.g. "720p → 1440p · 50 frames · ≈ 40 s on upscayl-ncnn"
+  - refuses output above 8K
+- **Topaz: detected, deliberately off.**
+  - Topaz Video **1.0.3**, before the 1.1.x CLI removal
+  - bundled `ffmpeg` is universal (x86_64 + arm64), with `tvai_up/fi/pe/cpe/stb` filters
+  - 77 model definitions, 9 with weights downloaded (`prob-4`, `nyx-3`, `apo-8`, …)
+  - weights and licence live **inside the .app** (`Contents/Resources/models`)
+  - **What differs from the research:** the licence is a **floating licence** (`license.lic`; log: "Login error 100 Floating license detected", heartbeats to Topaz). The refs assumed an account login via `./login`. As you asked, I stopped there. No `tvai_up` run was attempted, since it may check out a floating seat or phone home.
+  - `tvai_up` has `download=0`, which GRABBR would use so it never triggers model downloads
+  - To enable: say OK to one short test render (e.g. `prob-4`, 10 frames), then wire the engine.
+- **Verified**
+  - through the panel: a 2 s clip upscaled 2× → 2560×1440 H.264, 50 frames, 2.000 s, AAC kept. The estimate said ≈ 40 s.
+  - pytest runs real ncnn and torch round-trips, plus cancel
+- Screenshots: `docs/screens/p5-*.png`.
 
 ## Known issues / notes
 

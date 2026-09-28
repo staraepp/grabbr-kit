@@ -88,7 +88,7 @@ export function ClipMode({ bridge, url, tabId, probe, wave, playhead, marks: sav
 
   return (
     <div className="flex flex-col gap-3">
-      <LiquidGlass variant="hero" refract radius={22} className="flex flex-col gap-2 px-3 pt-3.5 pb-3" as="section" aria-label="Clip timeline">
+      <LiquidGlass variant="hero" refract radius={18} className="flex flex-col gap-2 px-3 pt-3.5 pb-3" as="section" aria-label="Clip timeline">
         {wave.kind === 'error' ? (
           <p className="px-1 text-[12px] text-warm-text" role="alert">
             Couldn’t load the waveform: {wave.error.message}
@@ -126,7 +126,7 @@ export function ClipMode({ bridge, url, tabId, probe, wave, playhead, marks: sav
         </div>
       </LiquidGlass>
 
-      <LiquidGlass variant="glass" radius={22} className="flex flex-col gap-3 p-3.5" as="section" aria-label="Clip controls">
+      <LiquidGlass variant="glass" className="flex flex-col gap-3 p-3.5" as="section" aria-label="Clip controls">
         <div className="grid grid-cols-2 gap-2">
           <button type="button" className={styles.mark} onClick={() => mark('in')} disabled={tabId === null}>
             <span className={styles.markDot} aria-hidden="true" />
@@ -153,7 +153,7 @@ export function ClipMode({ bridge, url, tabId, probe, wave, playhead, marks: sav
           disabled={!beats.length}
           onChange={(v) => onPrefs((p) => ({ ...p, snapToBeat: v }))}
         />
-        <section className="flex flex-col gap-2">
+        <section className="mt-0.5 flex flex-col gap-2 border-t border-[var(--hairline)] pt-3.5">
           <h3 className="micro-label">Output</h3>
           <Segmented<ClipOutput>
             label="Clip output"

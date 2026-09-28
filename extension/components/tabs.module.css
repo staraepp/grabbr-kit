@@ -8,14 +8,16 @@
 .tab {
   position: relative;
   z-index: 1;
-  min-height: 44px;
+  min-height: 40px;
   border: 0;
-  border-radius: 16px;
+  border-radius: 11px;
   background: transparent;
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 550;
+  letter-spacing: -0.005em;
   cursor: pointer;
+  transition: color 160ms ease;
 }
 
 .tab:hover:not(.active) {
@@ -39,7 +41,7 @@
   top: 0;
   left: 0;
   height: 100%;
-  border-radius: 16px;
+  border-radius: 11px;
   background: #fff;
 }
 

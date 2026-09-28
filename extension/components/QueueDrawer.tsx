@@ -196,7 +196,7 @@ export function QueueDrawer({
 
   return (
     <div className={styles.dock}>
-      <LiquidGlass variant="glass" radius={22} className={styles.drawer}>
+      <LiquidGlass variant="glass" className={styles.drawer}>
         <div className="flex items-center gap-2 px-3.5 py-1.5">
           <button
             type="button"

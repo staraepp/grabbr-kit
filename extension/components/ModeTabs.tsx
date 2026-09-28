@@ -61,7 +61,7 @@ export function ModeTabs({ value, onChange }: { value: ModeTab; onChange: (t: Mo
   };
 
   return (
-    <LiquidGlass variant="hero" refract radius={22} className="p-1.5">
+    <LiquidGlass variant="hero" refract radius={15} bezel={12} className="p-1">
       <div ref={setList} role="tablist" aria-label="Mode" className={styles.tabs} onKeyDown={onKeyDown}>
         {/* Indicator: a head blob on a snappy spring and a tail blob on a lazy one, melted
             together by the goo filter so switching tabs stretches the pill like a drop. */}

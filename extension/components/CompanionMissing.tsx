@@ -52,7 +52,7 @@ export function CompanionMissing({ status, onRetry }: { status: HostStatus; onRe
   };
 
   return (
-    <LiquidGlass variant="hero" refract radius={24} className="flex flex-col gap-3 p-4" as="section">
+    <LiquidGlass variant="hero" refract radius={20} className="flex flex-col gap-3 p-4" as="section">
       <div className="flex items-center gap-3">
         <span className="grid size-11 flex-none place-items-center rounded-2xl bg-[rgba(255,138,61,0.16)] text-warm-text">
           <PlugIcon size={22} />

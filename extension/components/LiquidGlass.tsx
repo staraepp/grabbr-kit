@@ -24,7 +24,7 @@ interface LiquidGlassProps {
   [aria: `aria-${string}`]: string | undefined;
 }
 
-const DEFAULT_RADIUS: Record<Variant, number> = { hero: 24, glass: 22, plain: 18 };
+const DEFAULT_RADIUS: Record<Variant, number> = { hero: 20, glass: 18, plain: 14 };
 
 /**
  * Glass surface. With `refract` the backdrop bends at the rim (see `useRefraction`); otherwise

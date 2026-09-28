@@ -33,7 +33,7 @@ export function VideoMode({
   const noSubs = probe !== null && subs.length === 0;
 
   return (
-    <div className="flex flex-col gap-4">
+    <>
       <section className="flex flex-col gap-2">
         <h3 className="micro-label">Quality</h3>
         <ChipGroup
@@ -81,6 +81,6 @@ export function VideoMode({
         ) : null}
         {noSubs ? <p className="text-[12px] text-ink-2">No subtitles on this video.</p> : null}
       </section>
-    </div>
+    </>
   );
 }

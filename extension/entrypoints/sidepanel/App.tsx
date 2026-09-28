@@ -234,7 +234,7 @@ export function App() {
             ) : (
               <>
                 {reexport ? (
-                  <div className="flex items-center gap-2 rounded-2xl bg-[rgba(255,138,61,0.14)] py-1 pr-1 pl-3.5">
+                  <div className="flex items-center gap-2 rounded-[14px] bg-[rgba(255,138,61,0.14)] py-1 pr-1 pl-3.5">
                     <p className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-warm-text">Re-exporting from your library</p>
                     <QuietButton onClick={() => setReexport(null)} aria-label="Stop re-exporting and go back to the current tab">
                       <CloseIcon size={14} />
@@ -286,7 +286,7 @@ export function App() {
                   ) : mode === 'tools' ? (
                     <Placeholder icon={<PackIcon size={20} />} text="Open a YouTube or TikTok video to use the tools." />
                   ) : (
-                    <LiquidGlass variant="glass" radius={22} className="flex flex-col gap-4 p-4" as="section">
+                    <LiquidGlass variant="glass" className="sections p-4" as="section">
                       {mode === 'video' ? (
                         <VideoMode prefs={prefs} probe={probeData} subLang={subLang} onPrefs={setPrefs} onSubLang={setSubLang} />
                       ) : (
@@ -359,9 +359,9 @@ export function App() {
 
 function Placeholder({ icon, text }: { icon: ReactNode; text: string }) {
   return (
-    <LiquidGlass variant="glass" radius={22} className="p-4">
+    <LiquidGlass variant="glass" className="p-4">
       <div className="flex items-center gap-3 py-1 text-ink-2">
-        <span className="grid size-10 flex-none place-items-center rounded-xl bg-[rgba(36,88,230,0.1)] text-blue-text">{icon}</span>
+        <span className="grid size-10 flex-none place-items-center rounded-[10px] bg-[rgba(36,88,230,0.1)] text-blue-text">{icon}</span>
         <p className="text-[13px]">{text}</p>
       </div>
     </LiquidGlass>

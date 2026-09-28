@@ -69,13 +69,13 @@ export function ToolsMode({
         onChange={(source) => setTools({ source })}
       />
 
-      <LiquidGlass variant="hero" refract radius={22} className="flex flex-col gap-3 p-3.5" as="section" aria-labelledby="pack-title">
+      <LiquidGlass variant="hero" refract radius={18} className="flex flex-col gap-3 p-3.5" as="section" aria-labelledby="pack-title">
         <div className="flex items-center gap-3">
           <span className={`${styles.tile} ${styles.tileWarm}`}>
-            <PackIcon size={20} />
+            <PackIcon size={18} />
           </span>
           <div className="min-w-0 flex-1">
-            <h3 id="pack-title" className="text-[14.5px] font-semibold text-ink">
+            <h3 id="pack-title" className="text-[14px] font-semibold text-ink">
               Edit Pack
             </h3>
             <p className="text-[12px] text-ink-2">One click, one folder</p>
@@ -100,9 +100,9 @@ export function ToolsMode({
         </motion.button>
       </LiquidGlass>
 
-      <LiquidGlass variant="glass" radius={22} className="flex flex-col gap-3 p-3.5" as="section" aria-label="Editor tools">
+      <LiquidGlass variant="glass" className="flex flex-col gap-3 p-3.5" as="section" aria-label="Editor tools">
         <ToolRow
-          icon={<StemsIcon size={19} />}
+          icon={<StemsIcon size={17} />}
           title="Stems"
           sub={stemsReady ? 'Vocals + instrumental · runs on your Mac' : 'Needs the stem model. Run ./install.sh again.'}
           action={
@@ -113,7 +113,7 @@ export function ToolsMode({
         />
         <div className={styles.divider} />
         <ToolRow
-          icon={<MarkersIcon size={19} />}
+          icon={<MarkersIcon size={17} />}
           warm
           title="AE markers"
           sub=".jsx + copy to AE Inbox"
@@ -243,7 +243,7 @@ function UpscaleSection({
     <section className="flex flex-col gap-3" aria-labelledby="upscale-title">
       <div className="flex items-center gap-3">
         <span className={styles.tile}>
-          <UpscaleIcon size={19} />
+          <UpscaleIcon size={17} />
         </span>
         <div className="min-w-0 flex-1">
           <h3 id="upscale-title" className="text-[13.5px] font-semibold text-ink">

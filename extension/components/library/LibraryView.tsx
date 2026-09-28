@@ -101,7 +101,7 @@ export function LibraryView({ bridge, onBack, onReexport, connected }: { bridge:
         </span>
       </div>
 
-      <LiquidGlass variant="hero" refract radius={18} className="flex items-center gap-2 px-3.5">
+      <LiquidGlass variant="hero" refract radius={14} bezel={12} className="flex items-center gap-2 px-3.5">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="flex-none text-ink-2" aria-hidden="true">
           <circle cx="11" cy="11" r="6.5" />
           <path d="m16 16 4 4" />
@@ -124,7 +124,7 @@ export function LibraryView({ bridge, onBack, onReexport, connected }: { bridge:
         ))}
       </div>
 
-      <LiquidGlass variant="glass" radius={22} className="flex min-h-0 flex-1 flex-col p-2">
+      <LiquidGlass variant="glass" className="flex min-h-0 flex-1 flex-col p-2">
         {error ? (
           <p role="alert" className="p-3 text-[12.5px] text-warm-text">
             {error}

@@ -29,7 +29,7 @@ export function AudioMode({
   const pitchShift = a.speed !== 1 && !a.pitchLock ? semitones(a.speed) : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <>
       <section className="flex flex-col gap-2">
         <h3 className="micro-label">Format</h3>
         <Segmented label="Audio format" value={a.format} options={FORMATS} onChange={(format) => set({ format })} />
@@ -109,6 +109,6 @@ export function AudioMode({
           onChange={(pitchLock) => set({ pitchLock })}
         />
       </section>
-    </div>
+    </>
   );
 }

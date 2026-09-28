@@ -4,17 +4,18 @@
   gap: 10px;
   min-height: 48px;
   padding: 4px 6px 4px 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid rgba(14, 27, 51, 0.06);
-  box-shadow: 0 1px 2px rgba(22, 44, 99, 0.06);
+  border-radius: var(--r-control);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 0 0 1px var(--hairline),
+    var(--shadow-xs);
 }
 
 .choose {
   min-height: 40px;
   padding: 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-inner);
   background: transparent;
   color: var(--blue-text);
   font-size: 13px;

@@ -26,10 +26,10 @@ export function Header({
   const dot =
     status === 'connected' ? styles.dot : status === 'connecting' || status === 'disconnected' ? `${styles.dot} ${styles.dotWait}` : `${styles.dot} ${styles.dotOff}`;
   return (
-    <header className="flex items-center gap-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <BrandMark size={30} />
-        <h1 className="font-display text-[19px] leading-none font-bold tracking-[0.01em] text-ink">GRABBR</h1>
+    <header className="flex items-center gap-2 py-0.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <BrandMark size={28} />
+        <h1 className="font-display text-[16px] leading-none font-bold tracking-[0.02em] text-ink">GRABBR</h1>
       </div>
       <button
         type="button"

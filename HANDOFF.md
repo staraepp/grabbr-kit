@@ -277,6 +277,34 @@ One deliberate run on "Me at the zoo" (240p, 4:3):
 - A paused video never sent a first tick to a newly opened panel, so "Live upscale in tab" showed "Waiting for the video page…". The content script now sends the current state as soon as a panel connects.
 - The alert icon in the Settings warning and the upscale warning no longer shrinks to a dot next to long text.
 
+## UI pass: SaaS + liquid glass (2026-09-28)
+
+This is a visual refresh only; behaviour, protocol and a11y semantics are unchanged. The palette, the drifting blobs, goo, and real refraction (≤ 3 surfaces) all stay.
+- **Tokens** (`styles/app.css`):
+  - radius scale `--r-card 18 / --r-control 12 / --r-inner 10 / --r-tag 7`
+  - `--hairline(-strong)`, `--shadow-xs/sm/card`; body text is 13.5 px.
+  - `.micro-label` is now a sentence-case section label (it's no longer uppercase).
+  - New `.sections` helper: direct `<section>` children get split by hairlines. The Video and Audio cards use it, so `VideoMode`/`AudioMode` now return fragments.
+  - New `.hint` class.
+- **Glass** (`glass.module.css`):
+  - Every glass/hero surface has a specular rim (`::before`, masked gradient border), a 1 px hairline ring and a softer layered shadow; on refracting heroes the stronger `::after` rim replaces it.
+  - The backdrop has a faint 24 px blueprint grid (`.backdrop::after`) so the rim refraction visibly bends straight lines. It's hidden under reduced transparency.
+- **Controls**:
+  - Chips are 12 px rounded rects; selected = white + 1.5 px blue ring + soft focus halo.
+  - Segmented is 12/9 px.
+  - Primary button is 52 px / r14 with a thin dark edge ring and a hover brighten.
+  - Icon button is a 40 px glass squircle; the status pill has a glowing dot.
+  - Switch is 46×28; stepper, save-to, clip and queue use the same radii. Hit targets stay ≥ 40 px.
+- **Layout**:
+  - Header wordmark is 16 px with a 28 px mark.
+  - Tab bar is r15 with p-1 and 40 px tabs (goo blob r11).
+  - Now-playing is r20, other cards r18. BPM/key chips and queue badge are small squared tags.
+  - The Clip card has a hairline before Output.
+- **Verified**:
+  - typecheck, vitest 69 and build pass.
+  - `node scripts/e2e.mjs glass` on TikTok: refracting surfaces are 2 on Video, 3 on Tools, 3 on Clip, and 0 with reduced transparency. rAF mean is 16.5 ms, p95 16.8 ms.
+  - Screenshots refreshed in `docs/screens/p6-*.png`.
+
 ## Known issues / notes
 
 - **Live upscale on live action** looks punchier: Anime4K's line-thinning adds local contrast. Mean colour is unchanged (checked, within 1/255). It's tuned for line art, as the name says.

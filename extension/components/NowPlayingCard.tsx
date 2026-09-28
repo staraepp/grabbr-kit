@@ -24,7 +24,7 @@ export function NowPlayingCard({
 }) {
   if (!tab?.supported) {
     return (
-      <LiquidGlass variant="hero" refract radius={24} className="p-3">
+      <LiquidGlass variant="hero" refract radius={20} className="p-3">
         <div className="flex items-center gap-3">
           <div className={`${styles.thumb} ${styles.thumbEmpty}`} aria-hidden="true">
             <VideoIcon size={26} />
@@ -44,7 +44,7 @@ export function NowPlayingCard({
   const loading = probe.kind === 'loading' || (!data && probe.kind !== 'error');
 
   return (
-    <LiquidGlass variant="hero" refract fringe radius={24} className="p-3" as="section">
+    <LiquidGlass variant="hero" refract fringe radius={20} className="p-3" as="section">
       <div className="flex gap-3" aria-busy={loading || undefined}>
         <div className={styles.thumb}>
           {data?.thumbnail ? (

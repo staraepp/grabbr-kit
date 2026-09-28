@@ -14,14 +14,16 @@
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  border: 1px solid rgba(14, 27, 51, 0.06);
-  border-radius: 14px;
+  border: 0;
+  border-radius: var(--r-control);
   background: #fff;
   color: var(--ink);
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(22, 44, 99, 0.08);
+  box-shadow:
+    0 0 0 1px var(--hairline-strong),
+    var(--shadow-xs);
 }
 
 .mark:disabled {
@@ -46,7 +48,7 @@
 .nudge {
   min-height: 40px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-inner);
   background: rgba(14, 27, 51, 0.05);
   color: var(--ink-2);
   font-size: 12.5px;

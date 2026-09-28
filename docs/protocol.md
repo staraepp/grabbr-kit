@@ -1,0 +1,52 @@
+# GRABBR native messaging protocol
+
+Chrome ⇄ companion messages. Source of truth: `extension/lib/protocol.ts` and `companion/protocol.py` (keep them in sync).
+
+## Transport
+
+- Chrome native messaging, host `fun.staraep.grabbr`, launched through `~/.grabbr/host/grabbr-host.sh`.
+- Each frame is a 4-byte length in native byte order (little-endian on Apple Silicon) followed by that many bytes of UTF-8 JSON.
+- Host → extension frames are capped at **1 MB**. We send paths and metadata, never file contents. Probe thumbnails are inlined as data URLs capped at 600 KB.
+- Extension → host frames are capped at 64 MiB.
+- stdout carries protocol frames only. The host points `sys.stdout` at stderr at startup and logs to `~/.grabbr/logs/host.log`.
+- The **background service worker** owns the single native port. Side panels and content scripts talk to the background worker, never to the host.
+- Stdin EOF means Chrome closed the port. The host cancels running jobs, deletes their temp dirs and exits.
+
+## Requests (extension → host)
+
+Every request has a string `id`. The reply is a `result` frame that echoes that `id`.
+
+| type | fields | result `data` |
+|---|---|---|
+| `hello` | – | `{hostVersion, protocol, capabilities, recents, jobs, logsDir}` |
+| `probe` | `url` | `{url, platform, id, title, uploader, duration, thumbnail (data URL or null), thumbnailUrl, chapters[], subtitles[{lang,label,auto}], defaultSubtitle, resolutions[], isLive}` |
+| `pick_folder` | – | `{path or null (cancelled), recents}` |
+| `download` | `url, dest, mode (video or audio), video{quality,format}, audio{format}, subs (off, srt or embed), subLang, subAuto, range (null until Phase 2), title?` | `{jobId, recents}` |
+| `cancel` | `jobId` | `{cancelled}` |
+| `reveal` | `path` | `{}`. Only for paths produced by finished jobs. |
+| `open_logs` | – | `{}` |
+| `update_ytdlp` | – | `{jobId}`. After a successful update the host restarts once it's idle. |
+| `clear_jobs` | – | `{jobs}`. Drops finished jobs. |
+| `notify` | `title, message` | `{}`. Shows a macOS notification. |
+
+Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}}`. The `hint` is a one-line fix the user can act on (see `companion/jobs/errors.py`).
+
+## Events (host → extension)
+
+| type | fields | when |
+|---|---|---|
+| `job` | `job: JobSnapshot` | job created, or its title/detail changed |
+| `progress` | `jobId, stage, percent (or null), eta (or null)` | throttled to ~4/s per job; a stage change is always sent |
+| `done` | `jobId, paths[]` | finished; paths are inside the chosen folder |
+| `error` | `jobId, message, hint` | failed |
+| `cancelled` | `jobId` | cancelled; temp files already deleted |
+| `notice` | `code, message` | e.g. `restarting` after a yt-dlp update |
+
+`JobSnapshot = {id, kind, title, detail, url, status (queued, running, done, error, cancelled or interrupted), stage, percent, eta, paths, error, createdAt, finishedAt}`. Jobs persist to `~/.grabbr/jobs.json` (the last 50). Jobs that were running when the host died load back as `interrupted`.
+
+## Security rules enforced by the host
+
+- **URL allowlist:** YouTube watch, Shorts and youtu.be, plus single TikTok videos (`/@user/video/<id>`). The extension checks the same list (`lib/urls.ts`).
+- **`dest` must be a folder the macOS picker returned** (`~/.grabbr/folders.json`) and must still exist.
+- **`reveal`** only accepts paths that GRABBR itself produced.
+- **Subprocesses** always get argv lists and never a shell. Text reaches AppleScript via `on run argv`.

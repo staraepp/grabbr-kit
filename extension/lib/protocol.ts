@@ -1,0 +1,198 @@
+/**
+ * Messages between the extension and the Mac companion (native messaging).
+ * Mirror of companion/protocol.py. Documented in docs/protocol.md.
+ *
+ * ext -> host: HostRequest (always carries an `id`)
+ * host -> ext: HostEvent (a `result` echoes the request id; job events carry `jobId`)
+ */
+
+export const HOST_NAME = 'fun.staraep.grabbr';
+export const PROTOCOL_VERSION = 1;
+
+export type Platform = 'youtube' | 'tiktok';
+export type Mode = 'video' | 'audio';
+export type VideoQuality = 'best' | '1080' | '720' | '480';
+export type VideoFormat = 'mp4_h264' | 'best';
+export type AudioFormat = 'wav' | 'mp3' | 'm4a';
+export type SubsMode = 'off' | 'srt' | 'embed';
+
+export interface DownloadOptions {
+  url: string;
+  dest: string;
+  mode: Mode;
+  video: { quality: VideoQuality; format: VideoFormat };
+  audio: { format: AudioFormat };
+  subs: SubsMode;
+  subLang: string | null;
+  subAuto: boolean;
+  range: null;
+  /** Display-only title until the companion reads the real one. */
+  title?: string;
+}
+
+export type HostRequest =
+  | { type: 'hello' }
+  | { type: 'probe'; url: string }
+  | { type: 'pick_folder' }
+  | ({ type: 'download' } & DownloadOptions)
+  | { type: 'cancel'; jobId: string }
+  | { type: 'reveal'; path: string }
+  | { type: 'open_logs' }
+  | { type: 'update_ytdlp' }
+  | { type: 'clear_jobs' }
+  | { type: 'notify'; title: string; message: string };
+
+export type HostRequestType = HostRequest['type'];
+
+export interface ToolInfo {
+  path: string;
+  version: string | null;
+}
+
+export interface Capabilities {
+  python: string;
+  arch: string;
+  ytdlp: string;
+  ffmpeg: ToolInfo | null;
+  deno: ToolInfo | null;
+  topaz: { detected: boolean; app: string | null };
+  executable: string;
+}
+
+export interface HelloData {
+  hostVersion: string;
+  protocol: number;
+  capabilities: Capabilities;
+  recents: string[];
+  jobs: JobSnapshot[];
+  logsDir: string;
+}
+
+export interface SubtitleOption {
+  lang: string;
+  label: string;
+  auto: boolean;
+}
+
+export interface ProbeData {
+  url: string;
+  platform: Platform;
+  id: string;
+  title: string;
+  uploader: string | null;
+  duration: number | null;
+  thumbnail: string | null;
+  thumbnailUrl: string | null;
+  chapters: { start: number | null; end: number | null; title: string | null }[];
+  subtitles: SubtitleOption[];
+  defaultSubtitle: string | null;
+  resolutions: number[];
+  isLive: boolean;
+}
+
+export interface PickFolderData {
+  path: string | null;
+  recents: string[];
+}
+
+export interface ResultDataMap {
+  hello: HelloData;
+  probe: ProbeData;
+  pick_folder: PickFolderData;
+  download: { jobId: string; recents: string[] };
+  cancel: { cancelled: boolean };
+  reveal: Record<string, never>;
+  open_logs: Record<string, never>;
+  update_ytdlp: { jobId: string };
+  clear_jobs: { jobs: JobSnapshot[] };
+  notify: Record<string, never>;
+}
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted';
+export type JobKind = 'download' | 'update_ytdlp';
+
+export interface ErrorInfo {
+  message: string;
+  hint?: string | null;
+}
+
+export interface JobSnapshot {
+  id: string;
+  kind: JobKind;
+  title: string;
+  detail: string;
+  url: string | null;
+  status: JobStatus;
+  stage: string;
+  percent: number | null;
+  eta: number | null;
+  paths: string[];
+  error: ErrorInfo | null;
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+export type HostEvent =
+  | { type: 'result'; id: string | null; ok: true; data: unknown }
+  | { type: 'result'; id: string | null; ok: false; error: ErrorInfo }
+  | { type: 'job'; job: JobSnapshot }
+  | { type: 'progress'; jobId: string; stage: string; percent: number | null; eta: number | null }
+  | { type: 'done'; jobId: string; paths: string[] }
+  | { type: 'error'; jobId: string; message: string; hint: string | null }
+  | { type: 'cancelled'; jobId: string }
+  | { type: 'notice'; code: string; message: string };
+
+export const ACTIVE_STATUSES: readonly JobStatus[] = ['queued', 'running'];
+
+export function isActive(job: JobSnapshot): boolean {
+  return ACTIVE_STATUSES.includes(job.status);
+}
+
+/** Apply one host event to the job list (pure; used by the background worker). */
+export function applyJobEvent(jobs: JobSnapshot[], event: HostEvent): JobSnapshot[] {
+  const patch = (jobId: string, fn: (job: JobSnapshot) => JobSnapshot) =>
+    jobs.map((job) => (job.id === jobId ? fn(job) : job));
+  switch (event.type) {
+    case 'job': {
+      const exists = jobs.some((j) => j.id === event.job.id);
+      return exists ? patch(event.job.id, () => event.job) : [event.job, ...jobs];
+    }
+    case 'progress':
+      return patch(event.jobId, (job) => ({
+        ...job,
+        status: 'running',
+        stage: event.stage,
+        percent: event.percent,
+        eta: event.eta,
+      }));
+    case 'done':
+      return patch(event.jobId, (job) => ({
+        ...job,
+        status: 'done',
+        stage: 'Done',
+        percent: 100,
+        eta: null,
+        paths: event.paths,
+        finishedAt: Date.now() / 1000,
+      }));
+    case 'error':
+      return patch(event.jobId, (job) => ({
+        ...job,
+        status: 'error',
+        stage: 'Failed',
+        eta: null,
+        error: { message: event.message, hint: event.hint },
+        finishedAt: Date.now() / 1000,
+      }));
+    case 'cancelled':
+      return patch(event.jobId, (job) => ({
+        ...job,
+        status: 'cancelled',
+        stage: 'Cancelled',
+        eta: null,
+        finishedAt: Date.now() / 1000,
+      }));
+    default:
+      return jobs;
+  }
+}

@@ -1,0 +1,84 @@
+@import 'tailwindcss';
+
+/* Tailwind is for layout. Surfaces, glass and control visuals live in CSS modules. */
+@theme {
+  --color-canvas: #f2f5fc;
+  --color-ink: #0e1b33;
+  --color-ink-2: #4a5877;
+  --color-label: #5a6886;
+  --color-blue: #2458e6;
+  --color-blue-text: #1a4fd6;
+  --color-sky: #6fa0ff;
+  --color-sky-2: #9ec5ff;
+  --color-warm: #ff8a3d;
+  --color-warm-text: #a34a0c;
+  --color-danger: #b42318;
+
+  --font-display: 'Unbounded', ui-rounded, system-ui, sans-serif;
+  --font-sans: 'Geist', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+}
+
+:root {
+  color-scheme: light;
+  --ink: #0e1b33;
+  --ink-2: #4a5877;
+  --label: #5a6886;
+  --blue: #2458e6;
+  --blue-text: #1a4fd6;
+  --sky: #6fa0ff;
+  --sky-2: #9ec5ff;
+  --warm: #ff8a3d;
+  --warm-text: #a34a0c;
+  --canvas: #f2f5fc;
+  --focus: 0 0 0 3px rgba(36, 88, 230, 0.35);
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  overflow-x: hidden;
+  scrollbar-gutter: stable; /* no layout jump (and no ghost layout animations) when a scrollbar appears */
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.micro-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+.sr-only-focusable:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

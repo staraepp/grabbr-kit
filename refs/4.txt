@@ -1,0 +1,462 @@
+GRABBR DEV REFERENCE 4 -- UPSCALE + AFTER EFFECTS
+===================================================
+Target: Mac mini M2 Pro (Apple Silicon, 16 GB), Chrome extension + Python companion.
+Scope: personal, local-only use on the user's own edits. Compiled late Sept 2026.
+Convention: anything not confirmed by at least one primary source is marked UNVERIFIED.
+Code here is original and short; paraphrased notes, not copied docs.
+
+
+---------------------------------------------------------------------
+1. REAL-ESRGAN ON macOS (ncnn-vulkan portable binary)
+---------------------------------------------------------------------
+SUPERSEDED 2026-09-27 (blueprint): no Rosetta, ever. Do NOT use the 2022 zip
+below. Build upscayl-ncnn from source for arm64 (fork notes in 1.8) and check
+`lipo -archs` = arm64; fallback = Python `realesrgan` on PyTorch MPS. The CLI
+flags and model notes in 1.3+ still apply to the upscayl fork (UNVERIFIED
+per-flag; check `upscayl-bin -h` after building).
+Build recipe, read from upscayl-ncnn's release.yml `macos-arm` job
+[src: github.com/upscayl/upscayl-ncnn, checked 2026-09-27, repo AGPL-3.0,
+last push 2026-04-11, not archived]:
+  - git clone --recursive (ncnn is a submodule; use the https URL, the README's
+    git@ URL needs an SSH key)
+  - brew install libomp glslang   (cmake already via brew)
+  - LunarG Vulkan SDK for macOS (.dmg), installed with
+    InstallVulkan --root <dir> --accept-licenses --default-answer
+    --confirm-command install. CI runs this with sudo; UNVERIFIED whether a
+    user-owned --root works without sudo.
+  - cmake ../src -DCMAKE_OSX_ARCHITECTURES=arm64 -DUSE_STATIC_MOLTENVK=ON
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    -DOpenMP_C_FLAGS/-DOpenMP_CXX_FLAGS="-Xclang -fopenmp -I$(brew --prefix libomp)/include"
+    -DOpenMP_C_LIB_NAMES=omp -DOpenMP_CXX_LIB_NAMES=omp
+    -DOpenMP_libomp_LIBRARY=$(brew --prefix libomp)/lib/libomp.a
+    -DVulkan_INCLUDE_DIR=<sdk>/macOS/include
+    -DVulkan_LIBRARY=<sdk>/macOS/lib/MoltenVK.xcframework/macos-arm64_x86_64/libMoltenVK.a
+  - Static MoltenVK means the binary doesn't depend on a Homebrew dylib that
+    can move when brew upgrades. Output binary: upscayl-bin (UNVERIFIED name for
+    current master). Models are not in this repo; they ship with the Upscayl
+    app repo (UNVERIFIED list).
+Fallback risk: the `realesrgan` PyPI package (0.3.0) depends on basicsr, which
+has historically broken on newer torchvision (functional_tensor import).
+UNVERIFIED on current torch; test in Phase 5 before relying on it.
+
+Sources: github.com/xinntao/Real-ESRGAN/releases,
+         github.com/xinntao/Real-ESRGAN-ncnn-vulkan,
+         github.com/xinntao/Real-ESRGAN/blob/master/docs/anime_video_model.md
+
+1.1 Availability
+- The Real-ESRGAN GitHub releases page ships prebuilt macOS zips of the ncnn
+  build. Newest macOS asset: realesrgan-ncnn-vulkan-20220424-macos.zip
+  (attached to release v0.2.5.0). Older ones: 20211212, 20210901, 20210801.
+- The latest Real-ESRGAN release (v0.3.0) only adds PyTorch weights
+  (realesr-general-x4v3 etc.); there is no newer macOS ncnn zip. The binary is
+  old (2022) but still the standard portable one.
+- Also mirrored on SourceForge (real-esrgan.mirror) if GitHub is slow.
+- License: MIT (ncnn-vulkan repo).
+
+1.2 Apple Silicon / MoltenVK
+- ncnn talks Vulkan; on macOS Vulkan is provided by MoltenVK (Vulkan-on-Metal
+  translation layer). The zip is self-contained, no Vulkan SDK install needed
+  in practice.
+- UNVERIFIED: whether the 20220424 macOS binary is universal (arm64 + x86_64)
+  or x86_64 only under Rosetta. Check after download:
+      lipo -archs ./realesrgan-ncnn-vulkan
+- Gatekeeper: unzip, then clear quarantine before first run:
+      xattr -dr com.apple.quarantine ./realesrgan-ncnn-vulkan-*-macos
+- Perf caveat: the ane-superres project (MIT, github.com/blka/ane-superres)
+  reports ncnn+MoltenVK is much slower on Apple GPUs than a CoreML/Neural
+  Engine path for the same realesr-animevideov3 model (claims ~32x; treat as
+  their benchmark, not ours). Worth a look if batch speed matters.
+
+1.3 CLI flags (realesrgan-ncnn-vulkan)
+  -i  input image or folder (jpg/png/webp)
+  -o  output image or folder
+  -n  model name (default realesr-animevideov3)
+  -s  scale: 2, 3 or 4 (default 4)
+  -t  tile size, >=32; 0 = auto (default). Lower it if you get OOM / black tiles
+  -m  folder containing model files (default ./models)
+  -g  GPU id (default auto)
+  -j  threads load:proc:save (default 1:2:2), e.g. -j 2:2:2
+  -x  TTA mode (slower, slightly better)
+  -f  output format jpg/png/webp (default png)
+  -v  verbose
+
+1.4 Models (names accepted by -n)
+- realesr-animevideov3  -> anime/cartoon video model; works at -s 2, 3, 4
+  (the zip ships per-scale files realesr-animevideov3-x2/-x3/-x4; confirm
+  with ls models/)
+- realesrgan-x4plus       -> general photo/real footage, x4
+- realesrgan-x4plus-anime -> anime stills, x4 (heavier than animevideov3)
+- realesrnet-x4plus       -> less-sharp, less-hallucinating general model
+- realesr-general-x4v3 exists as .pth (PyTorch) only on the releases page;
+  UNVERIFIED as an ncnn -n name in the official zip.
+
+1.5 Pipeline: extract -> upscale -> re-encode (keep fps, reuse audio)
+Official doc does: ffmpeg frames to folder, run ncnn on the folder, then
+rebuild with -r <fps> and map audio from the original. Our version:
+
+  SRC=clip.mp4; W=work; mkdir -p $W/in $W/out
+  # 1. get exact fps as a fraction (e.g. 30000/1001)
+  FPS=$(ffprobe -v error -select_streams v:0 \
+        -show_entries stream=r_frame_rate -of default=nw=1:nk=1 "$SRC")
+  # 2. dump every frame, no dup/drop (-fps_mode replaces old -vsync 0)
+  ffmpeg -i "$SRC" -fps_mode passthrough $W/in/f%08d.png
+  # 3. upscale the whole folder
+  ./realesrgan-ncnn-vulkan -i $W/in -o $W/out -n realesr-animevideov3 -s 2 -f png
+  # 4. rebuild video at the same rate, copy the original audio untouched
+  ffmpeg -framerate "$FPS" -i $W/out/f%08d.png -i "$SRC" \
+         -map 0:v:0 -map 1:a:0? -c:a copy -c:v libx264 -crf 16 \
+         -pix_fmt yuv420p -shortest out_2x.mp4
+
+Notes:
+- Use -framerate on the image input (not only -r on output) so timing is right.
+- "1:a:0?" -- the trailing ? keeps it from failing on clips with no audio.
+- -c:a copy works if target container accepts the codec (AAC/Opus into .mov/.mp4
+  fine; Opus in .mov can be picky -> transcode to aac/pcm if AE complains).
+- VFR sources (common from phones/TikTok): frame dump + fixed -framerate
+  drifts audio. Normalize first: ffmpeg -i in -vf fps=30 ... or keep
+  timestamps via a concat/timecode approach. Most YouTube downloads are CFR.
+
+1.6 Disk usage caveats (rough estimates, UNVERIFIED exact sizes)
+- PNG frames are big: ~2-5 MB each at 1080p, ~8-25 MB at 4K.
+  1 min @ 30 fps = 1800 frames -> 1080p source ~5-9 GB, 4K output 15-45 GB.
+- Mitigations: -f jpg or webp for the output folder (much smaller, slight loss);
+  process in chunks (-ss/-t segments) and delete frames per chunk; put $W on
+  the internal SSD but clean up aggressively (1 TB drive).
+- Temp folder must be deleted by the companion on success AND failure.
+
+1.7 ProRes 422 for After Effects
+Software encoder (always available in stock ffmpeg):
+  ffmpeg ... -c:v prores_ks -profile:v 2 -pix_fmt yuv422p10le -c:a pcm_s16le out.mov
+  prores_ks profiles: 0 proxy, 1 LT, 2 standard 422, 3 HQ, 4 4444, 5 4444XQ
+Hardware encoder on Apple Silicon (ffmpeg built with VideoToolbox, e.g. Homebrew):
+  ffmpeg ... -c:v prores_videotoolbox -profile:v standard -c:a pcm_s16le out.mov
+  profile names: proxy, lt, standard, hq, 4444, xq, auto
+  Check it exists: ffmpeg -hide_banner -encoders | grep prores
+- M2 Pro has a hardware ProRes engine, so videotoolbox is much faster and
+  frees the CPU. prores_ks is the safe fallback.
+- Always .mov container for ProRes. PCM audio avoids AE audio decode issues.
+
+1.8 Alternatives worth knowing (2026)
+- Real-CUGAN ncnn-vulkan (github.com/nihui/realcugan-ncnn-vulkan): MIT,
+  macOS builds for Intel + Apple Silicon. Flags: -n noise (-1..3), -s 1-4,
+  -m models-se | models-pro | models-nose. Good for anime line art.
+- upscayl-ncnn (github.com/upscayl/upscayl-ncnn): Upscayl's fork of
+  realesrgan-ncnn-vulkan, AGPL-3.0, documents macOS x86_64 and arm64 builds.
+  Image-focused; if GRABBR ships/bundles it, AGPL obligations apply (personal
+  use is fine). Model zoo lives in the Upscayl app repo -- UNVERIFIED list.
+- Video2X 6.4.0 (github.com/k4yt3x/video2x): AGPL-3.0, wraps Real-ESRGAN,
+  Real-CUGAN, RIFE, Anime4K. Windows + Linux only; macOS NOT supported.
+- ane-superres (MIT): CoreML/Neural Engine pipeline for realesr-animevideov3,
+  fixed input shapes per compiled model.
+
+
+---------------------------------------------------------------------
+2. TOPAZ VIDEO (formerly Topaz Video AI) -- LOCAL CLI
+---------------------------------------------------------------------
+Sources: docs.topazlabs.com/video-ai/advanced-functions-in-topaz-video-ai/command-line-interface
+         community.topazlabs.com/t/ffmpeg-on-os-x-unable-to-write-to-models-directory-workaround/62427
+         community.topazlabs.com/t/commande-line-in-v-1-1-0/99523 (pages 1-2)
+         community.topazlabs.com/t/cli-access-eula-clarification/95926
+         github.com/thy950523/topaz-video-cli (third-party wrapper)
+
+2.0 BIG CAVEAT -- CLI status in 2026
+- Topaz rebranded "Topaz Video AI" (7.x) to "Topaz Video" (new 1.x numbering).
+- Sept 2025 staff clarification: Personal licenses may use the Topaz Video CLI
+  (the CLI ban in the EULA was meant for Gigapixel/Photo).
+- Jan 2026 forum thread: CLI menu access was removed in Topaz Video 1.1.x,
+  CLI docs were pulled from the main docs site, and a 1.2.0 announcement says
+  the CLI will be gradually phased out; existing perpetual licenses keep it;
+  enterprise/API access unaffected. Staff say CLI still works in Video AI
+  (legacy) and early Topaz Video (<= 1.0.4).
+- Practical upshot: treat Topaz CLI as OPTIONAL, version-pinned, may break.
+  GRABBR must detect it and fall back to Real-ESRGAN.
+
+2.1 Paths on macOS
+- Legacy app: /Applications/Topaz Video AI.app/Contents/MacOS/ffmpeg (official doc)
+- Renamed app: /Applications/Topaz Video.app/Contents/MacOS/ffmpeg
+  (shown by a third-party wrapper; UNVERIFIED against official docs, and the
+  binary may be absent in versions after the CLI removal).
+- Models folder default: <app>/Contents/Resources/models
+- It must be Topaz's bundled ffmpeg; stock/Homebrew ffmpeg has no tvai_* filters.
+- Companion should probe both .app names and test with:
+      "<ffmpeg>" -hide_banner -filters | grep tvai
+
+2.2 Environment variables
+- TVAI_MODEL_DIR       folder with model definition .json files
+- TVAI_MODEL_DATA_DIR  folder where model weight files get downloaded/read
+- Both must be set when running ffmpeg without the GUI.
+
+2.3 macOS read-only models workaround (community, not official)
+- Problem: the models folder is inside the signed .app in /Applications, which
+  ffmpeg can't write to, so first-time model downloads fail.
+- Fix: make a user-writable folder (e.g. ~/.topaz_cmdline_models), fill it with
+  symlinks to every file in <app>/Contents/Resources/models, point both env
+  vars at it. New downloads land there; existing ones are reused.
+  Original sketch:
+      M="/Applications/Topaz Video AI.app/Contents/Resources/models"
+      D=~/.topaz_cmdline_models; mkdir -p "$D"
+      for f in "$M"/*; do ln -sf "$f" "$D/"; done
+      export TVAI_MODEL_DIR="$D" TVAI_MODEL_DATA_DIR="$D"
+
+2.4 Login / licensing
+- Doc: run ./login from the Contents/MacOS folder to authenticate without the
+  GUI. A valid Topaz account/license is required; the filters refuse to run
+  otherwise. Exact login prompt/flags: UNVERIFIED.
+
+2.5 Filters and params (from official doc, pre-removal)
+- tvai_up (upscale/enhance): model=<id>:scale=<n>, device=<n>; quality via
+  encoder options. Example shape:
+      ffmpeg -i in.mp4 -vf "tvai_up=model=amq-13:scale=2" -c:v prores_videotoolbox -profile:v hq out.mov
+  Other tvai_up knobs (noise, details, halo, blur, compression, preblur,
+  estimate, w/h, instances, vram): UNVERIFIED -- confirm with
+      "<ffmpeg>" -h filter=tvai_up
+- tvai_fi (frame interpolation): model, slowmo, fps, rdt.
+- tvai_cpe + tvai_stb (stabilization: camera pose estimate, then stabilize):
+  tvai_stb takes a filename reference, smoothness, full=0/1 (crop vs full frame).
+- Model IDs the official doc shows (do not guess others):
+    upscale: amq-13 (Artemis Medium Quality v13), ahq-12 (Artemis HQ v12),
+             alq-13 (Artemis Low Quality v13)
+    interpolate: chr-2 (Chronos v2), chf-3 (Chronos Fast v3), apf-1 (Apollo Fast v1)
+    stabilize: cpe-1, cpe-2 (camera pose), ref-2
+  Newer families (Iris, Proteus, Rhea, Nyx, Theia, GFX) appear in a third-party
+  wrapper; exact CLI ids/versions UNVERIFIED.
+
+2.6 Listing models
+- No official "list models" command documented. Options:
+  * ls "$TVAI_MODEL_DIR"/*.json  (each .json = one model definition)
+  * "<ffmpeg>" -h filter=tvai_up  (shows filter options) -- UNVERIFIED output.
+
+2.7 Out of scope
+- Topaz also sells a paid cloud Video API (developer.topazlabs.com). It is a
+  remote service, not local; GRABBR is local-only, so ignore it.
+
+
+---------------------------------------------------------------------
+3. LIVE IN-BROWSER UPSCALING (WebGPU)
+---------------------------------------------------------------------
+Sources: github.com/Anime4KWebBoost/Anime4K-WebGPU, npmjs.com/package/anime4k-webgpu
+         github.com/Daniel-Nikoulchine/AniWebScale
+         github.com/SegaraRai/anime4k-wgpu
+         github.com/chenmozhijin/Anime4K-WebExtension
+         developer.mozilla.org/en-US/docs/Web/API/GPUDevice/importExternalTexture
+         developer.mozilla.org/en-US/docs/Web/API/GPUSupportedFeatures
+
+3.1 Projects
+- Anime4K-WebGPU (Anime4KWebBoost; UPenn GPU course project). MIT. npm
+  package "anime4k-webgpu". Two APIs: a render() helper that takes a
+  <video>/<canvas> plus a pipeline builder, or raw pipeline classes you call
+  pipeline.pass(encoder) on each frame inside your own WebGPU loop. Pipelines:
+  CNN/GAN upscale (x2..x4), restore, DoG deblur, bilateral denoise, presets
+  ModeA..ModeCA. updateParam(name, value) tweaks at runtime.
+- AniWebScale (Daniel-Nikoulchine). MIT. Chrome + Firefox MV3 extension.
+  Anime4K + Real-ESRGAN paths on WebGPU; optional native Windows renderer for
+  DRM pages (irrelevant on Mac).
+- anime4k-wgpu (SegaraRai). MIT. Rust + wgpu + WGSL port of Anime4K; native CLI
+  / player and a web demo. Claims behavior checked against original GLSL.
+- Anime4K-WebExtension / NijiLucid (chenmozhijin). MIT. Chrome/Edge/Firefox MV3,
+  has a "cross-origin compatibility mode" for embedded players.
+- Upstream shaders: bloc97/Anime4K (MIT).
+
+3.2 Getting frames
+- requestVideoFrameCallback(cb) on the <video>: fires once per presented
+  frame, so you only run the shader when a new frame exists (no wasted work,
+  stays in sync with playback/seek).
+- In the callback: device.importExternalTexture({ source: video }) gives a
+  GPUExternalTexture (shader type texture_external). It is short-lived: from a
+  <video> it expires after use, so re-import every frame. A VideoFrame source
+  lives until frame.close().
+- AniWebScale uses exactly this rVFC + importExternalTexture pairing.
+
+3.3 Overlay canvas approach
+- Don't replace the site's <video>. Create a <canvas> positioned over the video
+  box (same rect, pointer-events:none, z-index above video but below site
+  controls/subs where possible), configure it as a WebGPU context, draw the
+  upscaled result there. Track size with ResizeObserver + fullscreenchange.
+- Keeps native controls, captions and site JS working.
+
+3.4 Limitations
+- Cross-origin: importExternalTexture throws SecurityError if the video isn't
+  origin-clean (cross-origin without CORS). Many sites serve media from CDN
+  hosts; results vary per site.
+- DRM/EME (Widevine) content cannot be read: either blocked or black frames.
+  AniWebScale and Anime4K-WebExtension both state they can't handle EME pages
+  in-browser. YouTube normal videos are usually not EME; paid/movie content is.
+- Secure context (HTTPS) required for WebGPU.
+- float32-filterable: optional WebGPU feature that allows linear filtering of
+  r32float/rg32float/rgba32float textures. anime4k-wgpu and AniWebScale require
+  it. Request it at requestDevice({ requiredFeatures: ['float32-filterable'] })
+  after checking adapter.features.has(...). Apple GPUs in Chrome: expected to
+  support it -- UNVERIFIED, test on the M2 Pro.
+
+3.5 Performance notes
+- Anime4K-WebGPU authors measured ~3 ms/frame for 720p input on RTX 3070Ti/4090;
+  GAN x4 on 1080p (-> 8K) is far slower. Expect M2 Pro to be slower than those
+  but fine for CNN x2 at 1080p (UNVERIFIED -- benchmark).
+- AniWebScale: frame generation adds ~1 decoded-frame latency; Real-ESRGAN
+  mode auto-drops inference height (480/432/405/360) under sustained load; fp32
+  on WebGPU.
+- This is preview/watch-time only. For editing assets, GRABBR should still
+  upscale offline (section 1/2) so AE gets real pixels.
+
+
+---------------------------------------------------------------------
+4. AFTER EFFECTS EXTENDSCRIPT: MARKERS
+---------------------------------------------------------------------
+Sources: ae-scripting.docsforadobe.dev/other/markervalue/
+         ae-scripting.docsforadobe.dev/item/compitem/
+         ae-scripting.docsforadobe.dev/layer/layer/
+         ae-scripting.docsforadobe.dev/property/property/
+
+4.1 Adding markers
+- Layer markers live in the layer's "Marker" property (also exposed as
+  layer.marker). Add one with
+      layer.property("Marker").setValueAtTime(t, new MarkerValue("text"))
+- Comp markers: comp.markerProperty.setValueAtTime(t, mv).
+  CompItem.markerProperty was added in AE 14.0 (CC 2017).
+
+4.2 MarkerValue
+- Constructor: new MarkerValue(comment, chapter, url, frameTarget,
+  cuePointName, params) -- only comment is required.
+- Attributes: comment, chapter, url, frameTarget, cuePointName,
+  eventCuePoint (bool), duration (seconds; >0 makes a span marker),
+  label (int 0-16, label color index; AE 16.0+ / CC 2019),
+  protectedRegion (bool, AE 16.0+). getParameters()/setParameters() for
+  key/value params.
+- label index maps to the user's Label color prefs (0 = none). Colors depend on
+  prefs, so treat numbers as "slots", not fixed colors.
+
+4.3 Time semantics
+- setValueAtTime takes COMPOSITION time (comp start = 0). layer.startTime and
+  layer.inPoint are also in comp time.
+- If beat/cut times come from the source clip (seconds from the file's start),
+  add layer.startTime to convert: compT = layer.startTime + srcT.
+  (If the layer is time-stretched, also multiply srcT by stretch/100 --
+  layer.stretch.) Skip times that land before inPoint / after outPoint if you
+  only want visible markers.
+
+4.4 Undo, selection, running
+- Wrap edits in app.beginUndoGroup("name") / app.endUndoGroup() so one Cmd+Z
+  removes all markers.
+- Active comp: app.project.activeItem (check instanceof CompItem).
+  Selected layers: comp.selectedLayers (0-based array).
+- Run: File > Scripts > Run Script File... and pick the .jsx. Or drop it in
+  the Scripts folder to get a menu entry. ExtendScript is ES3: no let/const,
+  no arrow functions, no Array.forEach.
+
+4.5 Template: grabbr_markers.jsx (original)
+
+// grabbr_markers.jsx -- add beat + cut markers to the selected layer
+(function () {
+    var BEATS = [0.50, 1.00, 1.50, 2.00];   // seconds, source-relative
+    var CUTS  = [1.25, 3.10];
+    var BEAT_LABEL = 9, CUT_LABEL = 1;      // label color slots (AE 16+)
+
+    var comp = app.project.activeItem;
+    if (!(comp instanceof CompItem)) { alert("Open a comp first."); return; }
+    if (comp.selectedLayers.length === 0) { alert("Select a layer first."); return; }
+    var layer = comp.selectedLayers[0];
+    var mk = layer.property("Marker");
+
+    function add(times, text, label) {
+        for (var i = 0; i < times.length; i++) {
+            var t = layer.startTime + times[i];
+            if (t < layer.inPoint || t > layer.outPoint) continue;
+            var mv = new MarkerValue(text + " " + (i + 1));
+            mv.label = label;
+            mk.setValueAtTime(t, mv);
+        }
+    }
+
+    app.beginUndoGroup("GRABBR markers");
+    try {
+        add(BEATS, "beat", BEAT_LABEL);
+        add(CUTS, "cut", CUT_LABEL);
+    } catch (e) {
+        alert("Marker error: " + e.toString());
+    } finally {
+        app.endUndoGroup();
+    }
+})();
+
+Notes: the companion can generate this file with BEATS/CUTS filled from its
+analysis JSON, then the user runs it. For time-stretched layers apply the
+stretch factor from 4.3.
+
+
+---------------------------------------------------------------------
+5. PANEL PLATFORM: CEP vs UXP (for a future "AE inbox" panel)
+---------------------------------------------------------------------
+Sources: blog.developer.adobe.com/en/publish/2026/09/investing-in-the-future-of-creative-cloud-extensibility-uxp-comes-to-our-flagship-applications
+         hyperbrew.co/blog/uxp-plugins-in-premiere-2026/
+         ae-scripting.docsforadobe.dev (ImportOptions / Project.importFile)
+
+5.1 Status as of Sept 2026
+- Adobe's Sept 2026 dev blog: After Effects UXP plugins go to PUBLIC BETA by
+  November 2026. Not shipping/GA yet at time of writing.
+- CEP timeline for AE: new CEP submissions stop Dec 2028, CEP disabled by
+  default Dec 2028, removed Dec 2029 (at least 2 years after UXP beta).
+- ExtendScript (.jsx) is explicitly NOT affected by the CEP->UXP transition.
+- Premiere already has UXP (2025/2026); AE is behind.
+
+5.2 Recommendation for GRABBR
+- Build the AE inbox as a CEP panel now (HTML/JS + Node enabled via
+  --enable-nodejs in manifest), keep all AE-side logic in ExtendScript so it
+  ports to UXP later. Revisit once AE UXP beta docs appear (folder-watch and
+  file-system APIs in AE UXP: UNVERIFIED until beta).
+- Folder watching in CEP: use Node fs.watch (or poll every ~2 s, which is more
+  reliable on macOS for files still being written -- wait until size is stable
+  before importing). Alternatively the Python companion writes a small JSON
+  "ready" manifest after the file is complete; panel watches for that.
+- Import call (runs in ExtendScript via csInterface.evalScript):
+      var io = new ImportOptions(File(path));
+      if (io.canImportAs(ImportAsType.FOOTAGE)) io.importAs = ImportAsType.FOOTAGE;
+      var item = app.project.importFile(io);
+  Optionally move into a "GRABBR" folder item: item.parentFolder = folderItem.
+- Pass paths as escaped strings into evalScript (JSON.stringify the path)
+  to survive spaces/quotes.
+
+
+---------------------------------------------------------------------
+QUICK DECISIONS FOR THE COMPANION
+---------------------------------------------------------------------
+- Default upscaler: realesrgan-ncnn-vulkan, realesr-animevideov3 -s 2 for
+  anime/gfx, realesrgan-x4plus for real footage. Real-CUGAN as option.
+- Topaz: auto-detect both .app names + tvai filter presence; opt-in only.
+- Output to AE: ProRes 422 .mov via prores_videotoolbox, prores_ks fallback,
+  PCM audio.
+- Always clean temp frame folders; warn user about free disk space first
+  (estimate frames x per-frame size before starting).
+- WebGPU upscaling = viewing preview only, never the export path.
+
+
+---------------------------------------------------------------------
+SOURCES
+---------------------------------------------------------------------
+[1] https://github.com/xinntao/Real-ESRGAN/releases
+[2] https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan
+[3] https://github.com/xinntao/Real-ESRGAN/blob/master/docs/anime_video_model.md
+[4] https://sourceforge.net/projects/real-esrgan.mirror/files/v0.2.5.0/
+[5] https://github.com/blka/ane-superres
+[6] https://github.com/nihui/realcugan-ncnn-vulkan
+[7] https://github.com/upscayl/upscayl-ncnn
+[8] https://github.com/k4yt3x/video2x
+[9] https://medium.com/@marc.griffith/ffmpeg-command-line-video-encoding-with-hardware-acceleration-on-apple-silicon-72c5248cd398
+[10] https://ottverse.com/ffmpeg-convert-to-apple-prores-422-4444-hq/
+[11] https://docs.topazlabs.com/video-ai/advanced-functions-in-topaz-video-ai/command-line-interface
+[12] https://community.topazlabs.com/t/ffmpeg-on-os-x-unable-to-write-to-models-directory-workaround/62427
+[13] https://community.topazlabs.com/t/commande-line-in-v-1-1-0/99523
+[14] https://community.topazlabs.com/t/cli-access-eula-clarification/95926
+[15] https://github.com/thy950523/topaz-video-cli
+[16] https://gist.github.com/Jaid/f1257a7d84bd43921a280ed75bb9130f
+[17] https://github.com/Anime4KWebBoost/Anime4K-WebGPU
+[18] https://github.com/Daniel-Nikoulchine/AniWebScale
+[19] https://github.com/SegaraRai/anime4k-wgpu
+[20] https://github.com/chenmozhijin/Anime4K-WebExtension
+[21] https://developer.mozilla.org/en-US/docs/Web/API/GPUDevice/importExternalTexture
+[22] https://developer.mozilla.org/en-US/docs/Web/API/GPUSupportedFeatures
+[23] https://ae-scripting.docsforadobe.dev/other/markervalue/
+[24] https://ae-scripting.docsforadobe.dev/item/compitem/
+[25] https://ae-scripting.docsforadobe.dev/layer/layer/
+[26] https://ae-scripting.docsforadobe.dev/property/property/
+[27] https://blog.developer.adobe.com/en/publish/2026/09/investing-in-the-future-of-creative-cloud-extensibility-uxp-comes-to-our-flagship-applications
+[28] https://hyperbrew.co/blog/uxp-plugins-in-premiere-2026/

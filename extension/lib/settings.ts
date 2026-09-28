@@ -1,0 +1,63 @@
+/**
+ * Settings persisted in chrome.storage.local (never file contents or secrets).
+ */
+import { browser } from 'wxt/browser';
+import type { AudioFormat, Mode, SubsMode, VideoFormat, VideoQuality } from './protocol';
+
+export type DestChoice = { kind: 'ask' } | { kind: 'folder'; path: string };
+
+export interface GrabPrefs {
+  mode: Mode;
+  video: { quality: VideoQuality; format: VideoFormat };
+  audio: { format: AudioFormat };
+  subs: SubsMode;
+  dest: DestChoice;
+}
+
+/** What ⌥⇧Y and the player pill reuse: the last grab that actually started. */
+export interface LastGrab {
+  mode: Mode;
+  video: { quality: VideoQuality; format: VideoFormat };
+  audio: { format: AudioFormat };
+  subs: SubsMode;
+  subLang: string | null;
+  subAuto: boolean;
+  dest: string;
+}
+
+export const DEFAULT_PREFS: GrabPrefs = {
+  mode: 'video',
+  video: { quality: '1080', format: 'mp4_h264' },
+  audio: { format: 'wav' },
+  subs: 'off',
+  dest: { kind: 'ask' },
+};
+
+export const STORAGE_KEYS = {
+  prefs: 'grabPrefs',
+  lastGrab: 'lastGrab',
+} as const;
+
+export async function loadPrefs(): Promise<GrabPrefs> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.prefs);
+  const saved = got[STORAGE_KEYS.prefs] as Partial<GrabPrefs> | undefined;
+  return { ...DEFAULT_PREFS, ...saved };
+}
+
+export async function savePrefs(prefs: GrabPrefs): Promise<void> {
+  await browser.storage.local.set({ [STORAGE_KEYS.prefs]: prefs });
+}
+
+export async function loadLastGrab(): Promise<LastGrab | null> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.lastGrab);
+  return (got[STORAGE_KEYS.lastGrab] as LastGrab | undefined) ?? null;
+}
+
+export async function saveLastGrab(last: LastGrab): Promise<void> {
+  await browser.storage.local.set({ [STORAGE_KEYS.lastGrab]: last });
+}
+
+export function describeGrab(g: Pick<LastGrab, 'mode' | 'video' | 'audio'>): string {
+  if (g.mode === 'audio') return { wav: 'WAV', mp3: 'MP3 320', m4a: 'M4A' }[g.audio.format];
+  return g.video.quality === 'best' ? 'Best' : `${g.video.quality}p`;
+}

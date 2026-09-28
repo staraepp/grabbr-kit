@@ -1,0 +1,126 @@
+/* ---------- Backdrop: slow drifting blobs the glass can refract ---------- */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 60% at 50% 0%, #e9f0ff 0%, transparent 60%),
+    var(--canvas);
+}
+
+.blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(42px);
+  opacity: 0.8;
+  will-change: transform;
+  animation: drift var(--dur) ease-in-out infinite alternate;
+}
+
+.blobBlue {
+  --dur: 18s;
+  width: 340px;
+  height: 340px;
+  left: -140px;
+  top: 90px;
+  background: radial-gradient(circle, #4f8bff 0%, rgba(79, 139, 255, 0) 70%);
+}
+
+.blobSky {
+  --dur: 22s;
+  width: 380px;
+  height: 380px;
+  right: -170px;
+  top: 280px;
+  background: radial-gradient(circle, #9ec5ff 0%, rgba(158, 197, 255, 0) 70%);
+  animation-delay: -6s;
+}
+
+.blobPeach {
+  --dur: 20s;
+  width: 320px;
+  height: 320px;
+  left: -90px;
+  bottom: 40px;
+  background: radial-gradient(circle, #ffb27a 0%, rgba(255, 178, 122, 0) 70%);
+  opacity: 0.7;
+  animation-delay: -11s;
+}
+
+.blobBlue2 {
+  --dur: 16s;
+  width: 300px;
+  height: 300px;
+  right: -110px;
+  bottom: -120px;
+  background: radial-gradient(circle, #6fa0ff 0%, rgba(111, 160, 255, 0) 70%);
+  animation-delay: -3s;
+}
+
+@keyframes drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(38px, -26px, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-24px, 34px, 0) scale(0.96);
+  }
+}
+
+/* ---------- Glass surfaces ---------- */
+/* Cheap glass: everything that isn't a hero surface. */
+.glass {
+  position: relative;
+  border-radius: var(--radius, 22px);
+  background: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.4),
+    0 14px 34px rgba(22, 44, 99, 0.14);
+}
+
+/* Hero glass: brighter body + bottom inner light. Phase 6 adds real refraction here. */
+.hero {
+  position: relative;
+  border-radius: var(--radius, 24px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.42) 100%);
+  backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -10px 18px -12px rgba(255, 255, 255, 0.9),
+    0 14px 34px rgba(22, 44, 99, 0.14);
+}
+
+.plain {
+  position: relative;
+  border-radius: var(--radius, 18px);
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 1px 2px rgba(22, 44, 99, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blob {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .hero,
+  .plain {
+    background: rgb(255 255 255 / 0.97);
+    backdrop-filter: none;
+    border-color: rgba(36, 88, 230, 0.16);
+  }
+  .blob {
+    opacity: 0.35;
+  }
+}

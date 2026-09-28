@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Talk to the installed native host exactly like Chrome does (framed stdio).
+
+Examples:
+  scripts/drive_host.py hello
+  scripts/drive_host.py probe https://youtu.be/jNQXAC9IVRw
+  scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio --audio wav
+  scripts/drive_host.py download URL --dest DIR --cancel-after 1.5
+
+`--dest` is added to the host's picked-folder allowlist first (the real
+extension only gets there through the macOS picker). Use GRABBR_HOME to run
+against a scratch home instead of ~/.grabbr.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("GRABBR_HOME", "~/.grabbr")).expanduser()
+WRAPPER = HOME / "host" / "grabbr-host.sh"
+
+
+def send(proc: subprocess.Popen[bytes], msg: dict) -> None:
+    data = json.dumps(msg).encode()
+    assert proc.stdin
+    proc.stdin.write(struct.pack("=I", len(data)) + data)
+    proc.stdin.flush()
+
+
+def read(proc: subprocess.Popen[bytes]) -> dict | None:
+    assert proc.stdout
+    head = proc.stdout.read(4)
+    if len(head) < 4:
+        return None
+    (n,) = struct.unpack("=I", head)
+    return json.loads(proc.stdout.read(n))
+
+
+def short(msg: dict) -> str:
+    text = json.dumps(msg, ensure_ascii=False)
+    if "data:image" in text:
+        msg = json.loads(text)
+        if isinstance(msg.get("data"), dict) and msg["data"].get("thumbnail"):
+            msg["data"]["thumbnail"] = msg["data"]["thumbnail"][:40] + "…"
+        text = json.dumps(msg, ensure_ascii=False)
+    return text if len(text) < 1600 else text[:1600] + "…"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("type")
+    ap.add_argument("url", nargs="?")
+    ap.add_argument("--dest")
+    ap.add_argument("--mode", default="video")
+    ap.add_argument("--quality", default="1080")
+    ap.add_argument("--vformat", default="mp4_h264")
+    ap.add_argument("--audio", default="wav")
+    ap.add_argument("--subs", default="off")
+    ap.add_argument("--sub-lang")
+    ap.add_argument("--cancel-after", type=float)
+    ap.add_argument("--timeout", type=float, default=600)
+    args = ap.parse_args()
+
+    proc = subprocess.Popen([str(WRAPPER), "chrome-extension://drive-host/"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    msg: dict = {"id": "1", "type": args.type}
+    if args.url:
+        msg["url"] = args.url
+    if args.type == "download":
+        if not args.dest:
+            ap.error("--dest is required for download")
+        dest = str(Path(args.dest).expanduser().resolve())
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        sys.path.insert(0, str(HOME / "host"))
+        os.environ["GRABBR_HOME"] = str(HOME)
+        import folders  # the host's own module, so the allowlist format always matches
+
+        folders.remember(dest)
+        msg.update({
+            "dest": dest, "mode": args.mode, "subs": args.subs, "subLang": args.sub_lang, "range": None,
+            "video": {"quality": args.quality, "format": args.vformat}, "audio": {"format": args.audio},
+        })
+    send(proc, msg)
+
+    deadline = time.time() + args.timeout
+    job_id = None
+    code = 1
+    while time.time() < deadline:
+        reply = read(proc)
+        if reply is None:
+            print("host closed the pipe")
+            break
+        print(short(reply))
+        if reply.get("type") == "result":
+            if not reply.get("ok"):
+                break
+            job_id = (reply.get("data") or {}).get("jobId") if isinstance(reply.get("data"), dict) else None
+            if not job_id:
+                code = 0
+                break
+            if args.cancel_after:
+                threading.Timer(args.cancel_after, lambda: send(proc, {"id": "2", "type": "cancel", "jobId": job_id})).start()
+        elif reply.get("jobId") == job_id and reply.get("type") in ("done", "error", "cancelled"):
+            code = 0 if reply["type"] in ("done", "cancelled") else 1
+            break
+    assert proc.stdin
+    proc.stdin.close()  # EOF, like Chrome closing the port
+    proc.wait(timeout=15)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

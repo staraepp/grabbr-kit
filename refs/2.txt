@@ -1,0 +1,505 @@
+GRABBR REF 2 -- EXTENSION + NATIVE MESSAGING
+=============================================
+Scope: Chrome only, loaded unpacked, never published. WXT (MV3) + React 18 + TS,
+side panel UI, content scripts on YouTube/TikTok, Python 3.12 native host on
+macOS (Apple Silicon). Notes compiled 2026-09-28. "UNVERIFIED" = not confirmed
+against a primary source; test it before relying on it.
+
+
+1. WXT -- SETUP, ENTRYPOINTS, MANIFEST
+--------------------------------------
+Sources: https://wxt.dev/guide/essentials/entrypoints.html
+         https://wxt.dev/guide/essentials/config/manifest.html
+         https://wxt.dev/guide/essentials/frontend-frameworks.html
+         https://wxt.dev/guide/essentials/config/browser-startup.html
+         npm registry (registry.npmjs.org/wxt), WXT 0.21.4 package source (checked)
+
+Version
+- wxt latest on npm = 0.21.4 (published 2026-08-11). Still 0.x: expect breaking
+  changes between minors; pin exact version in package.json.
+- @wxt-dev/module-react latest = 1.2.2.
+
+Setup
+- Scaffold: `npx wxt@latest init grabbr` (pick React template), or add to an
+  existing Vite-less project: `npm i -D wxt @wxt-dev/module-react`.
+- Scripts: `wxt` (dev), `wxt build` (prod), `wxt prepare` (regenerates .wxt/ types;
+  runs on postinstall in the template).
+- React: `modules: ['@wxt-dev/module-react']` in wxt.config.ts. React 18 works;
+  template may default to React 19 -- pin react/react-dom@18 if you need 18.
+
+Entrypoint naming (files under entrypoints/)
+- background.ts  or  background/index.ts         -> background.js (MV3 service worker)
+- sidepanel.html or  sidepanel/index.html        -> sidepanel.html
+  (also {name}.sidepanel.html for extra panels)
+- content.ts[x], {name}.content.ts[x], or {name}.content/index.ts[x]
+                                                  -> content-scripts/{name}.js
+  Suggested for GRABBR: youtube.content/index.tsx, tiktok.content/index.tsx
+- defineBackground(() => {...}): main() must NOT be async (register listeners
+  synchronously at top level so the SW catches the waking event).
+- defineContentScript({ matches, runAt, cssInjectionMode, main(ctx) {...} }).
+- HTML entrypoints take manifest options as <meta name="manifest.xxx" ...> tags.
+
+Side panel declaration
+- Just create entrypoints/sidepanel/index.html (+ main.tsx). WXT source
+  (core/utils/manifest.mjs) writes side_panel.default_path AND auto-adds the
+  "sidePanel" permission. Listing it yourself is harmless.
+- setPanelBehavior needs a toolbar action. WXT only generates `action` from a
+  popup entrypoint, so with no popup add `action: { default_title: 'GRABBR' }`
+  to the manifest yourself. (Assumption from docs/behaviour -- UNVERIFIED for 0.21.)
+
+wxt.config.ts sketch (original):
+
+  import { defineConfig } from 'wxt';
+  export default defineConfig({
+    modules: ['@wxt-dev/module-react'],
+    manifest: {
+      name: 'GRABBR',
+      key: 'MIIBIjANBgkq...single-line-base64...',   // stable ID, see below
+      action: { default_title: 'GRABBR' },
+      permissions: ['sidePanel', 'nativeMessaging', 'storage', 'activeTab',
+                    'tabs', 'scripting'],
+      host_permissions: ['*://*.youtube.com/*', '*://*.tiktok.com/*'],
+      commands: {
+        'grab-now':   { suggested_key: { default: 'Alt+Shift+G' }, description: 'Grab current video' },
+        'mark-in':    { suggested_key: { default: 'Alt+Shift+I' }, description: 'Set clip start' },
+        'mark-out':   { suggested_key: { default: 'Alt+Shift+O' }, description: 'Set clip end' },
+      },
+    },
+    dev: { reloadCommand: false },  // see section 6 (frees a shortcut slot)
+    webExt: { disabled: true },     // don't auto-launch Chrome; load unpacked yourself
+  });
+
+- NOTE: "commands" is a manifest KEY, not a permission. Do not put it in
+  permissions[] (Chrome warns about unknown permission).
+- "tabs"/"scripting" are optional extras: tabs gives tab.url in queries;
+  host_permissions already expose URLs for YouTube/TikTok tabs.
+- manifest can also be a function ({ browser, mode, command }) => ({...}) if dev
+  and prod need different values.
+- name/version default from package.json; "1.2.0-beta" -> version "1.2.0",
+  version_name keeps the full string.
+
+Stable extension ID (`key`)
+- Without `key`, an unpacked extension's ID is derived from its folder path, so
+  .output/chrome-mv3-dev and .output/chrome-mv3 get DIFFERENT IDs (path-derivation
+  detail UNVERIFIED, but IDs differing between the two folders is common experience).
+  The native host allowed_origins must list the exact ID, so set `key`.
+- Official route: upload a zip to the Web Store dashboard (unpublished) and copy
+  the public key. For a never-published extension, generate locally instead:
+
+    openssl genrsa -out grabbr-key.pem 2048            # keep OUT of git
+    # value for manifest "key" (one line, base64 of DER public key):
+    openssl rsa -in grabbr-key.pem -pubout -outform DER | openssl base64 -A
+    # resulting extension ID:
+    openssl rsa -in grabbr-key.pem -pubout -outform DER \
+      | shasum -a 256 | head -c32 | tr 0-9a-f a-p
+
+  ID rule (cross-checked in 2 sources): SHA-256 of the DER public key, first 32
+  hex chars, each hex digit 0-f mapped to letters a-p. Confirm the ID on
+  chrome://extensions after loading.
+  Sources: https://developer.chrome.com/docs/extensions/reference/manifest/key
+           https://www.plasmo.com/blog/posts/how-to-create-a-consistent-id-for-your-chrome-extension
+           https://medium.com/@thiruak1024/extension-id-generation-from-public-key-11b72d2b79ce
+
+Dev vs build output
+- `wxt`        -> .output/chrome-mv3-dev   (HMR for pages, auto reload)
+- `wxt build`  -> .output/chrome-mv3
+  (Confirmed in WXT source: outDirTemplate "{browser}-mv{N}{modeSuffix}", dev
+  suffix "-dev".) Load the OUTPUT folder via chrome://extensions > Load unpacked,
+  never the project root.
+- Branded Chrome 137+ removed the --load-extension switch, which is what the WXT
+  auto-launcher relies on. Options: webExt.disabled: true and load manually (best
+  here, since you also want your real profile + native host), or chromiumArgs
+  ['--disable-features=DisableLoadExtensionCommandLineSwitch'] (may stop working
+  in later Chrome -- UNVERIFIED how long it survives).
+  Sources: https://github.com/mozilla/web-ext/issues/3443
+           https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY/m/S0ET5wPjCAAJ
+- Auto-launched dev Chrome uses a temporary profile; a user-level native host
+  manifest may not be found there, since Chrome may look under
+  <user-data-dir>/NativeMessagingHosts for custom profiles (UNVERIFIED). Another
+  reason to load into your normal Chrome.
+
+
+2. chrome.sidePanel
+-------------------
+Source: https://developer.chrome.com/docs/extensions/reference/api/sidePanel
+
+- Manifest: side_panel.default_path + "sidePanel" permission (WXT does both).
+- Open on toolbar click (run once at SW startup, e.g. in onInstalled AND top level):
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  With this on, action.onClicked no longer fires.
+- Global vs per-tab:
+  * Global: default_path shows the same panel in every tab; it stays open when
+    switching tabs.
+  * Per-tab: chrome.sidePanel.setOptions({ tabId, path: 'sidepanel.html',
+    enabled: true }) for specific tabs, and { enabled: false } globally to hide
+    elsewhere. Panel auto-hides when you switch to a tab where it is disabled.
+  * GRABBR: one global panel is simplest; the panel asks background "which tab is
+    active?" and listens to chrome.tabs.onActivated / onUpdated.
+- chrome.sidePanel.open({ tabId } | { windowId }) -- Chrome 116+. Must be called
+  from a user gesture (action click, context menu, button in a page). Call it
+  synchronously in the handler -- an `await` before it loses the gesture.
+  Calling it from commands.onCommand should count as a gesture (UNVERIFIED).
+- close() Chrome 141+, getLayout() 140+, onOpened 141+, onClosed 142+.
+- Limitations:
+  * No programmatic open without a user gesture.
+  * The panel is an extension page: it unloads when closed. Don't keep jobs or
+    the native port there -- keep them in background.
+  * Panel width is controlled by the user; design for ~320-600 px.
+  * It can use chrome.* APIs directly (storage, tabs.sendMessage, runtime).
+
+
+3. MV3 SERVICE WORKER LIFECYCLE
+-------------------------------
+Source: https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
+        https://developer.chrome.com/docs/extensions/develop/concepts/messaging
+
+Termination rules
+- 30 s with no events / extension API calls -> worker is stopped. Any event or
+  extension API call resets the idle timer (API calls reset it since Chrome 110).
+- A single event/API call taking > 5 min -> stopped.
+- A fetch() whose response takes > 30 s to arrive -> stopped.
+
+What keeps it alive
+- An open chrome.runtime.connectNative() port: Chrome 105+.
+- Long-lived runtime ports (runtime.connect) : Chrome 114+ (messages reset timers).
+- WebSocket traffic 116+, offscreen document messages 109+, debugger 118+.
+- Practical GRABBR rule: while a job is running, the background holds a native
+  port open -> SW stays alive and progress messages flow.
+
+Reconnect pattern (original sketch):
+
+  let port: chrome.runtime.Port | null = null;
+  function hostPort() {
+    if (port) return port;
+    port = chrome.runtime.connectNative('fun.staraep.grabbr');
+    port.onMessage.addListener(onHostMessage);
+    port.onDisconnect.addListener(() => {
+      const err = chrome.runtime.lastError?.message; // e.g. "Native host has exited."
+      port = null;
+      void chrome.storage.session.set({ hostStatus: err ?? 'disconnected' });
+      // don't auto-respawn in a tight loop; reconnect lazily on next request
+    });
+    return port;
+  }
+
+- Always read chrome.runtime.lastError inside onDisconnect (explains why).
+- If the worker dies, the port closes, the host sees stdin EOF and should exit.
+  After restart, rebuild state from storage, not globals.
+
+Persisting state
+- Globals vanish when the SW stops. Use:
+  * chrome.storage.local  -> settings, output folder, job history (persists).
+  * chrome.storage.session -> in-memory, cleared on browser restart; good for
+    "current job" / host status. Default is SW + extension pages only.
+  * IndexedDB for anything large. localStorage is NOT available in the SW.
+- Side panel UI can subscribe with chrome.storage.onChanged for live updates, or
+  hold a runtime.connect port to background for streaming progress.
+
+Runtime messaging notes
+- Content script -> background: chrome.runtime.sendMessage(msg) (Promise).
+- Background/panel -> content script: chrome.tabs.sendMessage(tabId, msg).
+- Async reply in onMessage: `return true` and call sendResponse later. Returning
+  a Promise from the listener is supported from Chrome 148 (rolling out); don't
+  make the listener `async` with multiple listeners (it always returns a promise).
+
+
+4. NATIVE MESSAGING ON macOS
+----------------------------
+Source: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+        https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging (framing cross-check)
+
+Host manifest (file name MUST equal "<name>.json")
+  ~/Library/Application Support/Google/Chrome/NativeMessagingHosts/fun.staraep.grabbr.json
+  (system-wide alt: /Library/Google/Chrome/NativeMessagingHosts/ -- needs sudo)
+
+  {
+    "name": "fun.staraep.grabbr",
+    "description": "GRABBR native host",
+    "path": "/Users/<you>/grabbr/host/grabbr-host.sh",
+    "type": "stdio",
+    "allowed_origins": ["chrome-extension://<32-char-id>/"]
+  }
+
+- name: lowercase alphanumerics, "_" and "." only; no leading/trailing dot, no "..".
+- path: ABSOLUTE on macOS (no "~", no $HOME). Target must be executable (chmod +x).
+- type: always "stdio".
+- allowed_origins: exact "chrome-extension://ID/" entries, trailing slash, no
+  wildcards. Can list both dev and prod IDs if you skip `key` (but use `key`).
+- Extension needs "nativeMessaging" permission.
+
+Launch model
+- chrome.runtime.connectNative(name): starts a NEW host process per call; process
+  lives until the port disconnects. Two connectNative calls = two processes.
+- chrome.runtime.sendNativeMessage(name, msg): new process per message, only the
+  first reply is used. Fine for one-shots (e.g. "pick folder"), wasteful otherwise.
+- Host gets argv[1] = caller origin ("chrome-extension://ID/"); on Windows also
+  --parent-window. Useful as a sanity check.
+- Host runs as a child of Chrome with Chrome's environment. PATH is likely minimal
+  (/usr/bin:/bin:...) so Homebrew tools (yt-dlp, ffmpeg in /opt/homebrew/bin) are
+  NOT found unless the wrapper sets PATH (UNVERIFIED exact PATH; just always set it).
+- File access prompts (Desktop/Documents/Downloads TCC) are probably attributed to
+  Chrome, since the host is its child (UNVERIFIED).
+
+Framing
+- Each message = 4-byte unsigned length in NATIVE byte order (little-endian on
+  Apple Silicon; use struct '=I' / '@I') + UTF-8 JSON of that many bytes.
+- Size limits (verified, official doc):
+  * host -> extension: max 1 MB per message.
+  * extension -> host: max 64 MiB per message.
+  Send progress as small messages; never stream file bytes over the pipe --
+  write files to disk and send paths.
+- stdout carries ONLY protocol frames. Any stray print() corrupts the stream and
+  Chrome drops the connection ("Error when communicating with the native
+  messaging host."). Log to a file (e.g. ~/Library/Logs/grabbr-host.log).
+  stderr is tolerated and goes to Chrome's own stderr log.
+- stdin EOF (read returns < 4 bytes) = port disconnected / extension gone ->
+  clean up child processes (yt-dlp/ffmpeg) and exit. Chrome may also kill the
+  host after disconnect (exact signal behaviour UNVERIFIED) -- don't rely on
+  graceful shutdown for anything important.
+
+Wrapper so Chrome uses the venv (grabbr-host.sh, chmod +x):
+
+  #!/bin/zsh
+  export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  HERE="${0:A:h}"
+  exec "$HERE/.venv/bin/python" -u "$HERE/host.py" "$@"
+
+  (-u = unbuffered; `exec` so Chrome's pipes and signals hit Python directly.)
+
+Python host skeleton (original, ~45 lines):
+
+  #!/usr/bin/env python3
+  import json, logging, os, struct, sys, threading
+  from concurrent.futures import ThreadPoolExecutor
+
+  logging.basicConfig(filename=os.path.expanduser("~/Library/Logs/grabbr-host.log"),
+                      level=logging.INFO, format="%(asctime)s %(threadName)s %(message)s")
+  _IN, _OUT = sys.stdin.buffer, sys.stdout.buffer
+  sys.stdout = sys.stderr            # stray print() can no longer hit the protocol pipe
+  _wlock = threading.Lock()
+  MAX_OUT = 1024 * 1024              # Chrome's host->extension cap
+
+  def send(msg: dict) -> None:
+      data = json.dumps(msg, separators=(",", ":")).encode("utf-8")
+      if len(data) > MAX_OUT:
+          raise ValueError(f"reply too large: {len(data)} bytes")
+      with _wlock:                   # one frame at a time across worker threads
+          _OUT.write(struct.pack("=I", len(data)) + data)
+          _OUT.flush()
+
+  def read() -> dict | None:
+      head = _IN.read(4)
+      if len(head) < 4:
+          return None                # EOF: Chrome closed the port
+      (n,) = struct.unpack("=I", head)
+      return json.loads(_IN.read(n).decode("utf-8"))
+
+  def handle(msg: dict) -> None:
+      rid = msg.get("id")
+      try:
+          if msg.get("type") == "ping":
+              send({"id": rid, "ok": True, "pong": True})
+          else:
+              send({"id": rid, "ok": False, "error": f"unknown type {msg.get('type')}"})
+      except Exception as e:
+          logging.exception("job failed")
+          send({"id": rid, "ok": False, "error": str(e)})
+
+  def main() -> None:
+      logging.info("host start, origin=%s", sys.argv[1:2])
+      pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="job")
+      while (msg := read()) is not None:
+          pool.submit(handle, msg)
+      logging.info("stdin closed, shutting down")
+      pool.shutdown(wait=False, cancel_futures=True)
+
+  if __name__ == "__main__":
+      main()
+
+  Protocol convention: every request has an "id"; replies echo it; long jobs emit
+  {"id", "event": "progress", "pct"} frames, then a final {"id", "ok": ...}.
+  Background keeps a Map<id, callbacks>.
+
+Debugging checklist
+- chrome://extensions > GRABBR > "Errors" and "Inspect views: service worker"
+  shows lastError text from onDisconnect.
+- Common errors:
+  "Specified native messaging host not found." -> wrong file name/dir, or name
+     mismatch between JSON "name", file name, and connectNative argument.
+  "Access to the specified native messaging host is forbidden." -> ID not in
+     allowed_origins (check trailing slash, dev vs prod ID).
+  "Failed to start native messaging host." -> path wrong / not executable /
+     bad shebang.
+  "Error when communicating with the native messaging host." -> junk on stdout,
+     bad length prefix, or message > 1 MB.
+  "Native host has exited." -> host crashed or exited; check your log file.
+- Chrome logging: quit Chrome fully, then
+    /Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+      --enable-logging=stderr --v=1
+  and grep output for "native_messag" / "launch_context".
+- Test the host outside Chrome with a tiny script that writes a framed message to
+  its stdin and decodes stdout.
+- Validate the JSON manifest: `python3 -m json.tool <file>`.
+
+
+5. CONTENT SCRIPTS ON YOUTUBE / TIKTOK
+--------------------------------------
+Sources: https://wxt.dev/guide/essentials/content-scripts.html
+         WXT 0.21.4 source: dist/utils/internal/location-watcher.mjs
+         https://github.com/Zren/ResizeYoutubePlayerToWindowSize/issues/72
+
+Matching
+- Both are SPAs: match the whole site, not just /watch or /video, otherwise the
+  script won't be present after in-app navigation.
+    matches: ['*://*.youtube.com/*']    and    ['*://*.tiktok.com/*']
+- runAt 'document_idle' is fine; wait for the <video> element anyway.
+
+SPA navigation
+- Generic (WXT): ctx.addEventListener(window, 'wxt:locationchange', ({ newUrl }) => ...)
+  Confirmed from WXT source: uses the Navigation API "navigate" event when
+  available (current Chrome), else polls location.href every 1 s. Good default
+  for TikTok (no public nav event).
+- YouTube-specific: 'yt-navigate-finish' fires when the new page is ready (listen
+  on document or window); 'yt-navigate-start' at start. Internal/undocumented --
+  can disappear. Keep wxt:locationchange as a fallback.
+- Note: navigate fires when the URL changes, BEFORE the new video element/player
+  is ready. Re-query the DOM after a short wait or with a MutationObserver.
+
+Finding the video + time
+- YouTube watch page: document.querySelector('#movie_player video') or
+  'video.html5-main-video'. Shorts (/shorts/ID): several <video>s may exist; pick
+  the one in the active reel / not paused.
+- TikTok: feed has many <video>s; pick the one most in viewport or !paused.
+  Canonical URL form: https://www.tiktok.com/@user/video/<id>.
+  (Selectors are DOM-dependent and change often -- UNVERIFIED over time; prefer
+  "largest visible playing <video>" heuristics over class names.)
+- Content scripts share the DOM with the page, so video.currentTime, .duration,
+  .paused are directly readable from the isolated world. Page JS variables
+  (e.g. ytInitialPlayerResponse) are NOT -- would need a world:'MAIN' script.
+
+Shadow DOM UI (WXT)
+- defineContentScript({ cssInjectionMode: 'ui', ... }) + import './style.css'
+- const ui = await createShadowRootUi(ctx, {
+    name: 'grabbr-overlay',          // custom element tag, must contain a dash
+    position: 'inline',              // or 'overlay' / 'modal'
+    anchor: '#movie_player',         // element or selector or function
+    onMount(container) { const el = document.createElement('div');
+      container.append(el); const root = ReactDOM.createRoot(el);
+      root.render(<Overlay/>); return root; },
+    onRemove(root) { root?.unmount(); },
+  });
+  ui.mount();  // or ui.autoMount() to follow the anchor appearing/disappearing
+- React: mount into a wrapper div, not the shadow body (React warns otherwise).
+- Shadow root UI has no HMR (IFrame UI has HMR but no page access).
+- ctx.isInvalid becomes true after the extension reloads -- stop timers/work;
+  ctx.addEventListener / ctx.setInterval clean themselves up.
+
+Talking to background
+- chrome.runtime.sendMessage({ type: 'grab', url: location.href, t: video.currentTime })
+- Background -> page: chrome.tabs.sendMessage(tabId, { type: 'getTime' }) and
+  reply from the content script with the current time.
+- After an extension reload, old content scripts throw "Extension context
+  invalidated" on sendMessage -- reload the tab.
+
+
+6. chrome.commands (KEYBOARD SHORTCUTS)
+---------------------------------------
+Source: https://developer.chrome.com/docs/extensions/reference/api/commands
+
+- Declared in manifest "commands" (no permission needed).
+- suggested_key: string, or per-platform object { default, mac, windows, linux, chromeos }.
+- Must include Ctrl or Alt; Ctrl+Alt together is not allowed (AltGr clash).
+  Shift is optional as an extra modifier.
+- Keys: A-Z, 0-9, Comma, Period, Home, End, PageUp/Down, Space, Insert, Delete,
+  arrows; media keys (no modifiers).
+- Max 4 suggested_key commands per extension; more commands can exist but the
+  user binds them at chrome://extensions/shortcuts.
+- macOS: "Ctrl" in the manifest becomes Command. Use "MacCtrl" for real Control
+  (only valid under the "mac" key). "Alt" = Option. So "Alt+Shift+G" is
+  Option+Shift+G on Mac -- low conflict with Chrome's own Cmd shortcuts.
+- A suggested key that conflicts with an existing binding may simply not be
+  assigned; check chrome://extensions/shortcuts (UNVERIFIED exact behaviour).
+- _execute_action opens the action (= side panel if openPanelOnActionClick) and
+  does NOT fire onCommand. Useful as "toggle panel" shortcut.
+- Global (system-wide) shortcuts: only Ctrl+Shift+[0-9]; default is in-Chrome only.
+- Listener: chrome.commands.onCommand.addListener((command, tab) => ...).
+- WXT gotcha (confirmed in 0.21.4 source): in dev, WXT injects a
+  "wxt:reload-extension" command (default Alt+R) that uses one of the 4 slots;
+  it is skipped with a warning if you already have 4. Disable via
+  dev: { reloadCommand: false } or change the key.
+
+
+7. FOLDERS, REVEAL, NOTIFICATIONS (HOST SIDE, macOS)
+----------------------------------------------------
+Sources: https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/PromptforaFileorFolder.html
+         https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/ReferenceFilesandFolders.html
+         https://developer.mozilla.org/en-US/docs/Web/API/Window/showDirectoryPicker
+
+Why not showDirectoryPicker
+- It returns a FileSystemDirectoryHandle (name + handle only), never an absolute
+  path, so the Python host can't use it. Let the host pick the folder.
+
+Folder picker
+- Command: osascript -e 'POSIX path of (choose folder with prompt "GRABBR output folder")'
+- `choose folder` returns an alias; `POSIX path of` converts to "/Users/you/Movies/"
+  (directory paths come back with a TRAILING SLASH -- normalise with os.path).
+- Optional: default location (POSIX file "/Users/you/Movies").
+- Cancel: osascript exits non-zero with "User canceled. (-128)" on stderr.
+  Treat returncode != 0 + "-128" as "cancelled", not an error.
+- Python: subprocess.run(["osascript", "-e", script], capture_output=True,
+  text=True, timeout=300); result = stdout.strip().
+- The dialog may open behind Chrome because osascript is a background process
+  (UNVERIFIED). Using `tell application "Google Chrome" to choose folder` brings
+  it forward but may trigger an Automation permission prompt (UNVERIFIED).
+- Run it in a worker thread so the host keeps reading stdin meanwhile.
+
+Reveal in Finder
+- `open -R /path/to/file.mp4` opens Finder with the file selected.
+  subprocess.run(["open", "-R", path]) -- list form, no shell, no quoting issues.
+
+Notifications
+- osascript -e 'display notification "Saved clip" with title "GRABBR"'
+- Pass user text via argv to avoid AppleScript injection/quote breakage:
+    osascript -e 'on run argv' \
+              -e 'display notification (item 1 of argv) with title "GRABBR"' \
+              -e 'end run' "$MESSAGE"
+- Notifications show under Script Editor's/osascript's identity and may need to
+  be allowed in System Settings > Notifications the first time (UNVERIFIED).
+  Alternative with no host needed: chrome.notifications from the extension
+  (requires "notifications" permission).
+
+
+QUICK WIRING SUMMARY
+--------------------
+content script  --runtime.sendMessage-->  background SW  --connectNative port-->  host.py
+side panel      <--storage.onChanged / runtime.connect port--  background SW
+host.py -> yt-dlp / ffmpeg subprocesses; replies <=1 MB frames with ids.
+Stable ID via manifest.key -> put that ID in allowed_origins -> install host JSON
+in ~/Library/Application Support/Google/Chrome/NativeMessagingHosts/.
+
+
+SOURCES
+-------
+- https://wxt.dev/guide/essentials/entrypoints.html
+- https://wxt.dev/guide/essentials/config/manifest.html
+- https://wxt.dev/guide/essentials/frontend-frameworks.html
+- https://wxt.dev/guide/essentials/content-scripts.html
+- https://wxt.dev/guide/essentials/config/browser-startup.html
+- https://www.npmjs.com/package/wxt  (registry: latest 0.21.4, 2026-08-11)
+- WXT 0.21.4 npm package source (resolve-config.mjs, manifest.mjs, location-watcher.mjs)
+- https://rxliuli.com/blog/browser-extension-dev-02-using-wxt/  (output dirs cross-check)
+- https://developer.chrome.com/docs/extensions/reference/api/sidePanel
+- https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
+- https://developer.chrome.com/docs/extensions/develop/concepts/messaging
+- https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+- https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging
+- https://developer.chrome.com/docs/extensions/reference/api/commands
+- https://developer.chrome.com/docs/extensions/reference/manifest/key
+- https://www.plasmo.com/blog/posts/how-to-create-a-consistent-id-for-your-chrome-extension
+- https://medium.com/@thiruak1024/extension-id-generation-from-public-key-11b72d2b79ce
+- https://github.com/mozilla/web-ext/issues/3443  (Chrome 137 --load-extension removal)
+- https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY/m/S0ET5wPjCAAJ
+- https://github.com/Zren/ResizeYoutubePlayerToWindowSize/issues/72  (yt-navigate-* events)
+- https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/PromptforaFileorFolder.html
+- https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/ReferenceFilesandFolders.html
+- https://developer.mozilla.org/en-US/docs/Web/API/Window/showDirectoryPicker

@@ -1,0 +1,450 @@
+GRABBR DEV REFERENCE 1 -- LIQUID GLASS + GOOEY MORPH
+=====================================================
+Target: Chrome MV3 side panel, React 18 + TypeScript + Motion.
+Palette: white base, primary blue #2458E6, warm accent #FF8A3D.
+Compiled: 2026-09-28. Distilled notes in my own words; short quotes are attributed.
+Tags: [src: URL] = where the fact came from. UNVERIFIED = could not confirm from a source.
+      NOTE = my own engineering reasoning, not sourced.
+
+
+0. TL;DR
+--------
+- Real refraction on the web = an SVG filter (feImage -> feDisplacementMap) referenced by
+  `backdrop-filter: url(#id)`. Only Chromium renders it. That is fine for GRABBR.
+- The displacement map is a bitmap: R = x shift, G = y shift, 128 = no shift. Build it
+  in JS from a rounded-rect SDF and a bezel height profile, then hand it to feImage.
+- Everything else that makes glass look "premium" (tint, inner highlight, soft shadow)
+  is plain paint and almost free. Refraction is the expensive layer: use it on 1-3
+  small surfaces, not on everything. [src: https://21st.dev/blog/liquid-glass-react-components]
+- Gooey = blur + alpha threshold (feColorMatrix) on a container. Sliding tab
+  indicator = Motion `layoutId`. Import from "motion/react".
+- NOTE (side panel specific): backdrop-filter can only sample pixels inside the side
+  panel's own document. It cannot refract the web page next to it. Give the glass
+  something to bend: thumbnails, a blurred video frame, soft blue/orange gradient blobs.
+
+
+1. HOW REAL REFRACTION WORKS ON THE WEB
+---------------------------------------
+
+1.1 The pipeline
+  [src: https://kube.io/blog/liquid-glass-css-svg/  -- "Liquid Glass in the Browser:
+   Refraction with CSS and SVG", by kube, 2025-09-04]
+  [cross-check: https://github.com/LeonardSEO/liquid-glass-react (README)]
+  - An element gets `backdrop-filter: url(#glass)`. The browser grabs what is behind
+    the element and runs the SVG <filter id="glass"> over it.
+  - Inside the filter: <feImage> loads the precomputed displacement map (data URL or
+    blob URL), then <feDisplacementMap in="SourceGraphic" in2="map" scale=...
+    xChannelSelector="R" yChannelSelector="G"> moves each backdrop pixel by the
+    vector stored in the map at that location.
+  - Chromium only (non-standard). [src: kube.io] [cross-check: rdev README: Safari/
+    Firefox show no displacement] [cross-check: WebKit bug 245510, cited in the open
+    standardization proposal https://github.com/w3c/svgwg/issues/1142]
+
+1.2 Physics of the map (kube.io approach)  [src: https://kube.io/blog/liquid-glass-css-svg/]
+  - Model the glass edge as a "bezel": a height profile that goes from 0 at the outer
+    edge to 1 where the flat interior starts. The article compares profiles:
+    convex circle, convex squircle, concave, and a "lip" shape. Squircle gives the
+    softest Apple-like transition.
+  - Refraction via Snell's law (n1 sin a1 = n2 sin a2) with simplifying assumptions:
+    air n=1, glass n=1.5, a single refraction, rays orthogonal to the screen.
+  - Steeper slope = bigger sideways shift; flat interior = zero shift, so the middle
+    stays sharp and only the rim bends. Displacement is precomputed along one radius
+    (127 samples), rotated around the shape, normalized by the max.
+  - Simpler alternative: rounded-rect SDF, push along the outward edge normal, falloff
+    by distance [src: https://github.com/LeonardSEO/liquid-glass-react]. My sketch (5.1)
+    mixes both: SDF normals + squircle bezel slope.
+
+1.3 Encoding vectors in R/G (8-bit)
+  [src: https://kube.io/blog/liquid-glass-css-svg/]
+  [cross-check: https://github.com/LeonardSEO/liquid-glass-react]
+  - R = x displacement, G = y displacement. Encode normalized v in [-1, 1] as
+    round(128 + v * 127). 128 means "do not move". B unused (fill 128), A = 255.
+  - Spec formula: P'(x,y) = P(x + scale*(XC - 0.5), y + scale*(YC - 0.5)), XC in 0..1.
+    So by the letter of the spec 0 -> -scale/2 and 255 -> +scale/2. The kube summary
+    describes it as 0 -> -scale, 255 -> +scale. UNVERIFIED which matches Chromium
+    exactly -- it only changes a factor of 2 in `scale`; tune visually.
+    [spec: https://drafts.fxtf.org/filter-effects/#feDisplacementMapElement]
+  - 8-bit limit: 127 steps per direction. NOTE (mine): large scale -> stair-stepped
+    rims; keep scale moderate or lightly blur the map canvas.
+  - Sign: NEGATIVE scale = magnifying lens, positive = fish-eye (depends on whether
+    your map stores outward normals). [src: https://github.com/LeonardSEO/liquid-glass-react]
+
+1.4 feImage feeding the map
+  - href = canvas.toDataURL('image/png') (or a blob URL). Give feImage x/y/width/height
+    = element size and preserveAspectRatio="none". [kube uses feImage the same way]
+  - NOTE (mine): lossless only (PNG / lossless WebP); lossy noise breaks the 128 neutral.
+
+1.5 GOTCHA: color-interpolation-filters
+  [src: https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute/color-interpolation-filters]
+  - Default for filter primitives is linearRGB. feDisplacementMap is in the affected
+    list, so a linearRGB conversion of your map shifts the "neutral" away from 128 and
+    the whole backdrop drifts/pans. Put color-interpolation-filters="sRGB" on the
+    <filter> (or on each primitive). kube's demo sets sRGB too.
+    [cross-check: https://kube.io/blog/liquid-glass-css-svg/]
+
+1.6 GOTCHA: filter region sizing / alignment
+  - A <filter> defaults to a region of x=-10% y=-10% w=120% h=120% of the bounding box
+    (objectBoundingBox). For backdrop use, set filterUnits="userSpaceOnUse" and
+    x=0 y=0 width=W height=H matching the element, and primitiveUnits="userSpaceOnUse",
+    so feImage pixels line up 1:1 with the element. NOTE: general SVG knowledge; MDN
+    <filter> page lists the defaults: https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/filter
+  - The filter does NOT resize itself. Any size change means regenerate the map and
+    update width/height. [src: https://kube.io/blog/liquid-glass-css-svg/]
+  - NOTE (mine): scale transforms (Motion `layout`, whileTap) stretch the map built for
+    the untransformed size; brief springs are fine, long ones smear the rim.
+  - DPR: map at CSS-px size is simplest. UNVERIFIED whether a 2x map looks better.
+  - React 18 `useId()` returns ids like ":r1:" -- colons break `url(#...)` unless
+    escaped. Strip them. NOTE: my reasoning.
+  - Do not hide the <svg> defs holder with display:none; use width=0 height=0 and
+    position:absolute. NOTE: common practice; UNVERIFIED whether Chromium still breaks.
+  - Backdrop root trap: an ancestor with filter, opacity<1, mask, clip-path,
+    backdrop-filter or mix-blend-mode becomes a "Backdrop Root", and the glass only
+    sees content inside that ancestor. Keep glass parents clean.
+    NOTE: from the Filter Effects 2 draft (https://drafts.fxtf.org/filter-effects-2/#BackdropRoot);
+    UNVERIFIED how fully current Chrome implements it -- test in the panel.
+
+1.7 Chromatic aberration (RGB fringing)
+  [src: https://github.com/LeonardSEO/liquid-glass-react]
+  [cross-check: https://github.com/rizroze/liquid-glass README ("three separate filter
+   passes with slightly different displacement scales")]
+  - Run feDisplacementMap 3 times with slightly different scales (e.g. s, s*1.04, s*1.08).
+  - After each pass, isolate one channel with feColorMatrix (keep R only / G only /
+    B only, alpha 1).
+  - Recombine with feBlend mode="screen" (R screen G, then result screen B).
+  - Keep it subtle: 2-8% scale spread. rdev/liquid-glass-react exposes this as
+    `aberrationIntensity` (default 2). [src: https://github.com/rdev/liquid-glass-react]
+  - Cost: 3x the displacement work. Use only on the hero surface (e.g. the main
+    "Grab" pill), not on list rows.
+
+1.8 Specular highlight options
+  a) Box-shadow insets (cheapest, default): white 1px top inset, faint dark bottom
+     inset, soft blue-tinted outer shadow. The Apple Tahoe button uses a multi-layer
+     box-shadow stack [src: https://21st.dev/community/components/easemize/apple-tahoe-liquid-glass-button/default];
+     "tinted and layered" costs "almost nothing extra" [src: https://21st.dev/blog/liquid-glass-react-components]
+  b) Rim-light map: second feImage whose brightness = angle between surface normal and
+     a fixed light direction, blended over the refraction [src: https://kube.io/blog/liquid-glass-css-svg/].
+     NOTE: bake it in the same canvas loop as the displacement map (normal+slope known).
+  c) feSpecularLighting + feDistantLight on a height map: fiddly, one more pass.
+     [src: https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/feSpecularLighting]
+     Glassine uses "specular lighting with bevel effects". [src: https://github.com/KrisSimon/Glassine]
+  d) NOTE: pointer-follow sheen = radial-gradient layer driven by a Motion value.
+
+1.9 Safari / Firefox (brief)
+  - No url() backdrop displacement. Fall back to blur(+saturate) + tint + insets.
+    rizroze/liquid-glass and LeonardSEO both auto-degrade to plain blur.
+    [src: https://github.com/rizroze/liquid-glass] [src: https://github.com/LeonardSEO/liquid-glass-react]
+  - GRABBR is Chrome-only, so this is only relevant for the reduced-transparency path.
+
+
+2. REPOS / COMPONENTS TO STUDY
+------------------------------
+(a) kube.io article -- https://kube.io/blog/liquid-glass-css-svg/  (license: none stated)
+    Borrow: bezel profiles + Snell model, R/G encoding, max-displacement-as-scale,
+    rim-light map. Re-derive, do not copy.
+(b) rizroze/liquid-glass -- https://github.com/rizroze/liquid-glass  (MIT per README)
+    Zero-dep JS core (core/liquid-glass.js) + React hook (react/use-liquid-glass.ts);
+    canvas map with blurred neutral centre, 3-pass aberration, blur fallback. Small
+    (~15 stars). Borrow: hook shape (ref in, style out), fallback detection.
+(c) KrisSimon/Glassine -- https://github.com/KrisSimon/Glassine  (license UNVERIFIED,
+    none in README). Svelte 5. Borrow: 5-layer stack (displacement / blur+saturate
+    scatter / shallow white gradient body / specular+bevel / tinted shadow), lens.ts
+    math, "echo mode" fallback.
+(d) 21st.dev "Apple Tahoe Liquid Glass Button", Hossain Jahed, 2026-05-04
+    https://21st.dev/community/components/easemize/apple-tahoe-liquid-glass-button/default
+    (license not visible). feDisplacementMap with inline WebP map, box-shadow stack,
+    separate z-indexed lens layer so labels do not ghost, Framer Motion springs/cursor.
+    Borrow: lens layer vs content layer split.
+(e) rdev/liquid-glass-react -- https://github.com/rdev/liquid-glass-react
+    npm liquid-glass-react v1.1.1, MIT (npm view, 2026-09-28). Props: displacementScale
+    70, blurAmount 0.0625, saturation 140, aberrationIntensity 2, elasticity 0.15,
+    cornerRadius 999, mode standard|polar|prominent|shader. Borrow: prop vocabulary,
+    "elasticity" (glass leaning toward the pointer).
+(f) LeonardSEO/liquid-glass-react -- https://github.com/LeonardSEO/liquid-glass-react
+    (MIT per README). ~5KB, SDF PNG map, negative scale, 3-pass aberration, @supports
+    fallback. Borrow: SDF generator idea, fallback ladder.
+(g) Seen, not evaluated (UNVERIFIED quality): sven1577/liquid-glass,
+    deepika-builds/liquid-glass, npm @sohumsuthar/liquid-glass,
+    https://21st.dev/community/components/s/liquid-glass (26+ components).
+(h) Goo classic: Lucas Bebber, "The Gooey Effect", CSS-Tricks, 2015 -- https://css-tricks.com/gooey-effect/
+
+
+3. PERFORMANCE
+--------------
+- Cost model [src: https://21st.dev/blog/liquid-glass-react-components]: area dominates
+  count; blur cost grows with radius (little gain past ~20px); refraction on top of
+  blur = second expensive pass; worst case is a blurred sticky header over scrolling
+  content.
+- Counter-claim: LeonardSEO says the filter rides the existing backdrop-filter GPU pass
+  with no extra per-frame cost [src: https://github.com/LeonardSEO/liquid-glass-react].
+  NOTE: treat as optimistic; every primitive re-runs whenever the backdrop repaints.
+- GRABBR budget (NOTE, mine):
+  * Max 2-3 refractive surfaces visible (tab bar, hero Grab pill, progress pill);
+    aberration on one. Everything else frosted/tinted only.
+  * Map at element CSS size (280x44 pill ~ 12k px, cheap). Cache by
+    `${w}x${h}r${radius}b${bezel}`; ResizeObserver -> regenerate only when rounded
+    w/h change (geometry forces a rebuild: https://kube.io/blog/liquid-glass-css-svg/).
+  * Animate filter `scale` / opacity, never regenerate per frame (kube: parameter
+    animations fine, geometry not). Revoke blob URLs on regen.
+  * `contain: layout paint` (or strict with explicit size) limits invalidation; paint
+    containment clips overflow, so outer shadows go on a wrapper.
+    [https://developer.mozilla.org/en-US/docs/Web/CSS/contain]
+  * Profile: DevTools Rendering > Paint flashing + Performance GPU track.
+- Fallbacks:
+  * prefers-reduced-transparency: reduce -> no refraction/blur, solid
+    rgb(255 255 255 / .96) + blue border. Chrome/Edge 118+, Firefox flag, no Safari.
+    [src: https://caniuse.com/mdn-css_at-rules_media_prefers-reduced-transparency]
+    [src: https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-transparency]
+    21st.dev also recommends it, an @supports fallback, and a higher opacity floor.
+  * prefers-reduced-motion: drop sheen/elasticity/squish; <MotionConfig
+    reducedMotion="user"> (prop confirmed in framer-motion@13.4.4 MotionConfig source).
+  * Glass for chrome/navigation, not paragraphs. [src: 21st.dev blog above]
+
+
+4. GOOEY MORPH
+--------------
+4.1 SVG goo filter  [src: https://css-tricks.com/gooey-effect/]
+  - Steps: feGaussianBlur (stdDeviation ~10) on SourceGraphic -> feColorMatrix that
+    leaves RGB alone and cranks alpha contrast (alpha row like "0 0 0 18 -7") -> blobs
+    fuse where they overlap and edges re-sharpen. Then either feBlend the original
+    back on top, or feComposite operator="atop" to clip the original to the goo shape.
+  - Apply to the CONTAINER, not each blob. Give the container padding so blurred
+    edges are not clipped. Heavy on large areas. Needs transparent background.
+  - Tuning (NOTE, my rule of thumb): higher multiplier (18-25) = crisper edges;
+    offset (-7 to -10) = how much blobs shrink. Blur ~ 0.4 x gap between blobs.
+  - NOTE: text inside a goo layer gets mangled. Put labels in a sibling layer above
+    the goo layer (same trick as the 21st.dev "lens layer vs content layer").
+  - NOTE: set color-interpolation-filters="sRGB" here too, or the #2458E6 blue will
+    shift slightly through the linearRGB blur.
+
+4.2 Motion package  [src: https://motion.dev/docs/react-installation]
+                    [src: https://motion.dev/docs/react-upgrade-guide]
+  - Package: `motion`. Import: `import { motion, AnimatePresence, LayoutGroup } from
+    "motion/react"`. Requires React >= 18.2. Migration from framer-motion = uninstall
+    framer-motion, install motion, change imports.
+  - npm check 2026-09-28: motion@13.4.4; framer-motion@13.4.4 is also still published
+    (same version line). Use `motion` for new code.
+
+4.3 layoutId sliding tab indicator  [src: https://motion.dev/docs/react-layout-animations]
+  - Render the indicator only inside the active tab with a shared layoutId; Motion
+    animates old box -> new box via transforms. Transition used = the one on the
+    element being animated TO.
+  - Set borderRadius/boxShadow via `style` so Motion corrects scale distortion.
+  - Separate tab bars: wrap in <LayoutGroup id> (or unique layoutId strings).
+  - `display: inline` will not animate. `scrollbar-gutter: stable` avoids ghost
+    layout animations when the panel scrollbar appears.
+
+4.4 Spring settings
+  - Defaults read from motion-dom@13.4.4 source (spring.mjs): stiffness 100, damping 10,
+    mass 1, bounce 0.3, visualDuration 0.3s, duration 800ms. (A WebFetch summary of
+    the docs said stiffness 1 / bounce 0.25 -- source code wins.)
+  - visualDuration (seconds) = when the spring *looks* arrived; bounce happens after.
+    [src: https://motion.dev/docs/spring] Physics mode (stiffness/damping/mass) keeps
+    gesture velocity; duration mode uses visualDuration + bounce.
+    [src: https://motion.dev/docs/react-transitions]
+  - GRABBR presets (NOTE, my taste): TAB {visualDuration .35, bounce .22};
+    PRESS {stiffness 600, damping 28, mass .6}; MORPH {visualDuration .5, bounce .18};
+    GOO {visualDuration .45, bounce .3} -- all type:"spring".
+
+4.5 Button press squish (NOTE: design recipe)
+  - whileTap={{ scaleX: 1.05, scaleY: 0.92 }} with PRESS spring; release overshoots
+    slightly. Keep the refractive filter on a child lens layer and squish the whole
+    thing -- the map will stretch a few % which reads as "jelly", acceptable.
+  - Pair with a quick highlight: animate inset top rim alpha .9 -> 1 on tap.
+  - Reduced motion: whileTap={{ opacity: 0.85 }} instead.
+
+4.6 Progress bar that melts into a check pill (NOTE: design recipe)
+  - One motion.div with layout + style={{ borderRadius }}. States:
+      downloading: full-width track (radius 999), inner fill width = progress %.
+      done: container springs to a centered 96x36 pill, fill tints #FF8A3D then
+            settles to #2458E6; a white check draws via pathLength 0 -> 1.
+  - Put the track and fill inside the goo container; during the shrink, spawn 2-3
+    small "droplet" dots with layoutId or absolute positions that spring into the
+    pill center -> they fuse via the goo filter (the "melt").
+  - AnimatePresence mode="popLayout" swaps % label <-> check; labels stay outside goo.
+
+
+5. ORIGINAL SKETCHES (mine, untested, TypeScript/React)
+-------------------------------------------------------
+
+5.1 makeDisplacementMap -- rounded-rect SDF + squircle bezel slope -> RG vectors
+
+  // Returns canvas + the pixel scale to plug into feDisplacementMap.
+  export function makeDisplacementMap(w: number, h: number, radius: number,
+                                      bezel: number, strength = 1) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d")!;
+    const img = ctx.createImageData(w, h);
+    const r = Math.min(radius, w / 2, h / 2);
+    const hw = w / 2 - r, hh = h / 2 - r;
+    // squircle bezel height: 0 at edge, 1 at interior; we need its slope
+    const height = (t: number) => Math.pow(1 - Math.pow(1 - t, 4), 0.25);
+    const slope = (t: number) => (height(Math.min(1, t + 0.01)) - height(t)) / 0.01;
+    const maxSlope = slope(0.001);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x + 0.5 - w / 2, dy = y + 0.5 - h / 2;
+        const px = Math.abs(dx) - hw, py = Math.abs(dy) - hh;
+        const qx = Math.max(px, 0), qy = Math.max(py, 0);
+        const sdf = Math.hypot(qx, qy) + Math.min(Math.max(px, py), 0) - r;
+        const inside = -sdf;                       // distance from edge, >0 inside
+        let vx = 0, vy = 0;
+        if (inside > 0 && inside < bezel) {
+          // outward normal of the rounded rect
+          let nx: number, ny: number;
+          if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); nx = qx / l; ny = qy / l; }
+          else if (px > py) { nx = 1; ny = 0; } else { nx = 0; ny = 1; }
+          nx *= Math.sign(dx) || 1; ny *= Math.sign(dy) || 1;
+          const m = (slope(inside / bezel) / maxSlope) * strength;
+          vx = nx * m; vy = ny * m;
+        }
+        const i = (y * w + x) * 4;
+        img.data[i] = Math.round(128 + vx * 127);
+        img.data[i + 1] = Math.round(128 + vy * 127);
+        img.data[i + 2] = 128; img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return { canvas: c, scale: -bezel * 0.6 };     // negative = lens (per LeonardSEO)
+  }
+
+5.2 <LiquidGlass refract> -- injects filter, applies backdrop-filter
+
+  import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+  import { makeDisplacementMap } from "./displacement";
+
+  const cache = new Map<string, { url: string; scale: number }>(); // NOTE: cap size
+  const reduceT = () => matchMedia("(prefers-reduced-transparency: reduce)").matches;
+
+  export function LiquidGlass({ refract = false, radius = 22, bezel = 14, children }:
+    { refract?: boolean; radius?: number; bezel?: number; children?: ReactNode }) {
+    const id = "lg" + useId().replace(/[^\w-]/g, "");       // no ':' inside url(#)
+    const ref = useRef<HTMLDivElement>(null);
+    const [{ w, h }, setBox] = useState({ w: 0, h: 0 });
+    useLayoutEffect(() => {
+      const ro = new ResizeObserver(([e]) => {
+        const nw = Math.round(e.contentRect.width), nh = Math.round(e.contentRect.height);
+        setBox(b => (b.w === nw && b.h === nh ? b : { w: nw, h: nh }));
+      });
+      ro.observe(ref.current!); return () => ro.disconnect();
+    }, []);
+
+    const reduce = reduceT();
+    const on = refract && !reduce && w > 0;
+    const key = `${w}x${h}r${radius}b${bezel}`;
+    if (on && !cache.has(key)) {
+      const { canvas, scale } = makeDisplacementMap(w, h, radius, bezel);
+      cache.set(key, { url: canvas.toDataURL("image/png"), scale });
+    }
+    const map = on ? cache.get(key)! : null;
+    const backdrop = reduce ? "none"
+      : map ? `url(#${id}) blur(1.5px) saturate(1.5)` : "blur(14px) saturate(1.5)";
+
+    return (
+      <div ref={ref} style={{
+        position: "relative", borderRadius: radius, backdropFilter: backdrop,
+        background: reduce ? "rgb(255 255 255 / .96)" : "rgb(255 255 255 / .22)",
+        boxShadow: "inset 0 1px 0 rgb(255 255 255/.9), inset 0 -1px 0 rgb(0 0 0/.06)," +
+                   " 0 8px 24px rgb(36 88 230/.18)" }}>
+        {map && (
+          <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden>
+            <filter id={id} x="0" y="0" width={w} height={h} filterUnits="userSpaceOnUse"
+              primitiveUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+              <feImage href={map.url} width={w} height={h}
+                preserveAspectRatio="none" result="map" />
+              <feDisplacementMap in="SourceGraphic" in2="map" scale={map.scale}
+                xChannelSelector="R" yChannelSelector="G" />
+            </filter>
+          </svg>
+        )}
+        {children}
+      </div>
+    );
+  }
+  // UNVERIFIED: url() chained with blur()/saturate() in one backdrop-filter list
+  // (common in demos) -- test in current Chrome. Aberration variant: see 1.7.
+
+5.3 GooTabs -- layoutId pill in a goo layer, labels on a clean layer
+
+  import { motion, LayoutGroup } from "motion/react";
+  import { useId } from "react";
+
+  const SPRING = { type: "spring", visualDuration: 0.4, bounce: 0.28 } as const;
+
+  export function GooTabs({ tabs, value, onChange }: {
+    tabs: string[]; value: string; onChange: (t: string) => void }) {
+    const gid = "goo" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
+    const cols = `repeat(${tabs.length}, 1fr)`;
+    return (
+      <LayoutGroup id={gid}>
+        <div role="tablist" style={{ position: "relative", display: "grid",
+             gridTemplateColumns: cols, padding: 6 }}>
+          <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden>
+            <filter id={gid} colorInterpolationFilters="sRGB">
+              <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="b" />
+              <feColorMatrix in="b" mode="matrix"
+                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" result="g" />
+              <feComposite in="SourceGraphic" in2="g" operator="atop" />
+            </filter>
+          </svg>
+          {/* goo layer: blobs only, no text */}
+          <div aria-hidden style={{ position: "absolute", inset: 0, padding: 6,
+               display: "grid", gridTemplateColumns: cols, filter: `url(#${gid})` }}>
+            {tabs.map(t => (
+              <div key={t} style={{ position: "relative" }}>
+                {t === value && (
+                  <motion.div layoutId="pill" transition={SPRING}
+                    style={{ position: "absolute", inset: 0, borderRadius: 999,
+                             background: "#2458E6" }} />
+                )}
+              </div>
+            ))}
+          </div>
+          {/* label layer: crisp text, receives clicks */}
+          {tabs.map(t => (
+            <button key={t} role="tab" aria-selected={t === value}
+              onClick={() => onChange(t)}
+              style={{ position: "relative", zIndex: 1, border: 0, background: "none",
+                       padding: "8px 14px", borderRadius: 999, fontWeight: 600,
+                       color: t === value ? "#fff" : "#2458E6" }}>
+              {t}
+            </button>
+          ))}
+        </div>
+      </LayoutGroup>
+    );
+  }
+  // NOTE: a single moving pill will not visibly "goo" on its own. For the stretch
+  // effect, add a trailing blob: a second motion.div with layoutId="pill-tail" and a
+  // softer spring (visualDuration 0.55). Head + tail fuse through the filter while
+  // they separate, then merge back. Use #FF8A3D for the tail at low opacity if you
+  // want a warm "comet" hint.
+
+
+6. SOURCES
+----------
+https://kube.io/blog/liquid-glass-css-svg/
+https://github.com/LeonardSEO/liquid-glass-react
+https://github.com/rdev/liquid-glass-react
+https://github.com/rizroze/liquid-glass
+https://github.com/KrisSimon/Glassine
+https://21st.dev/community/components/easemize/apple-tahoe-liquid-glass-button/default
+https://21st.dev/@jahed/components/apple-tahoe-liquid-glass-button
+https://21st.dev/blog/liquid-glass-react-components
+https://21st.dev/community/components/s/liquid-glass
+https://github.com/w3c/svgwg/issues/1142
+https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute/color-interpolation-filters
+https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/filter
+https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/feSpecularLighting
+https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-transparency
+https://developer.mozilla.org/en-US/docs/Web/CSS/contain
+https://caniuse.com/mdn-css_at-rules_media_prefers-reduced-transparency
+https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
+https://css-tricks.com/gooey-effect/
+https://motion.dev/docs/react-installation
+https://motion.dev/docs/react-upgrade-guide
+https://motion.dev/docs/react-layout-animations
+https://motion.dev/docs/react-transitions
+https://motion.dev/docs/spring
+npm registry (npm view motion / framer-motion / liquid-glass-react, 2026-09-28)
+motion-dom@13.4.4 package source: dist/es/animation/generators/spring.mjs

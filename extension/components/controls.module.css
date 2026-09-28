@@ -1,0 +1,327 @@
+/* ---------- Chip ---------- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(14, 27, 51, 0.06);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(22, 44, 99, 0.06);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+
+.chip:hover:not(:disabled) {
+  background: #fff;
+}
+
+.chip[aria-pressed='true'],
+.chip[aria-checked='true'] {
+  background: rgba(36, 88, 230, 0.1);
+  color: var(--blue-text);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+
+.chip:disabled {
+  cursor: not-allowed;
+  color: #8792aa; /* informational only */
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+}
+
+.chipMono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  min-height: 40px;
+  padding: 0 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chipSmall {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  cursor: default;
+}
+
+/* ---------- Segmented control ---------- */
+.segmented {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(14, 27, 51, 0.055);
+  box-shadow: inset 0 1px 2px rgba(14, 27, 51, 0.06);
+}
+
+.segment {
+  position: relative;
+  min-height: 38px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.segment:disabled {
+  color: #8792aa;
+  cursor: not-allowed;
+}
+
+.segmentActive {
+  color: var(--blue-text);
+}
+
+.segmentThumb {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgba(22, 44, 99, 0.12),
+    0 4px 10px rgba(22, 44, 99, 0.08);
+}
+
+.segmentLabel {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- Primary button ---------- */
+.primary {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #3f74ff 0%, #2458e6 55%, #1d49cf 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.005em;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -2px 6px rgba(10, 30, 110, 0.25),
+    0 12px 26px rgba(36, 88, 230, 0.34);
+}
+
+/* top shine */
+.primary::before {
+  content: '';
+  position: absolute;
+  inset: 1px 1px 50% 1px;
+  border-radius: 19px 19px 40% 40% / 19px 19px 14px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.primary:disabled {
+  cursor: not-allowed;
+  background: linear-gradient(180deg, #a9bbe9, #93a8df);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.primary:focus-visible {
+  box-shadow:
+    var(--focus),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 12px 26px rgba(36, 88, 230, 0.34);
+}
+
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  /* system font: Geist Mono has no ⌥ ⇧ ⌘ glyphs */
+  font-family: -apple-system, system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+}
+
+/* ---------- Small round/quiet buttons ---------- */
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(16px) saturate(160%);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 16px rgba(22, 44, 99, 0.1);
+}
+
+.iconButton:disabled {
+  color: #8792aa;
+  cursor: not-allowed;
+}
+
+.quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(14, 27, 51, 0.07);
+  background: #fff;
+  color: var(--blue-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(22, 44, 99, 0.08);
+}
+
+.quiet:disabled {
+  color: #8792aa;
+  cursor: not-allowed;
+}
+
+.ghostRound {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(14, 27, 51, 0.05);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.ghostRound:hover {
+  background: rgba(14, 27, 51, 0.09);
+}
+
+/* ---------- Status pill ---------- */
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(16px) saturate(160%);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 16px rgba(22, 44, 99, 0.08);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 3px rgba(36, 88, 230, 0.16);
+}
+
+.dotOff {
+  background: var(--warm);
+  box-shadow: 0 0 0 3px rgba(255, 138, 61, 0.2);
+}
+
+.dotWait {
+  background: #9aa6bf;
+  box-shadow: 0 0 0 3px rgba(154, 166, 191, 0.2);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ---------- Progress ---------- */
+.track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(14, 27, 51, 0.08);
+  overflow: hidden;
+}
+
+.fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6fa0ff, #2458e6);
+  transition: width 240ms ease;
+}
+
+.fillIndeterminate {
+  width: 35%;
+  animation: slide 1.3s ease-in-out infinite;
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fillIndeterminate {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
+  .dotWait {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .iconButton,
+  .statusPill {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}

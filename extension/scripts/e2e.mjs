@@ -1,0 +1,150 @@
+// End-to-end check of the built extension against the real companion.
+//
+//   pnpm build && node scripts/e2e.mjs [scenario]
+//
+// Loads .output/chrome-mv3 into Playwright's Chromium, installs the native host
+// manifest where that browser looks for it (removed again at the end), opens a
+// YouTube tab, opens the side panel page in a popup window (so it tracks the
+// YouTube tab like the real panel does) and drives it. Screenshots go to
+// ../docs/screens/. Downloads land in /tmp/grabbr-e2e.
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+
+const EXT = resolve(import.meta.dirname, '../.output/chrome-mv3');
+const SHOTS = resolve(import.meta.dirname, '../../docs/screens');
+const DEST = '/tmp/grabbr-e2e';
+const HOST = 'fun.staraep.grabbr';
+const REAL_MANIFEST = join(homedir(), 'Library/Application Support/Google/Chrome/NativeMessagingHosts', `${HOST}.json`);
+const VIDEO = process.env.E2E_URL ?? 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+const scenario = process.argv[2] ?? 'grab';
+
+mkdirSync(SHOTS, { recursive: true });
+mkdirSync(DEST, { recursive: true });
+const userDataDir = mkdtempSync(join(tmpdir(), 'grabbr-e2e-profile-'));
+
+// Chromium-for-testing looks in its own folders (and the profile) for native hosts.
+const extraManifests = [
+  join(homedir(), 'Library/Application Support/Google/Chrome for Testing/NativeMessagingHosts'),
+  join(homedir(), 'Library/Application Support/Chromium/NativeMessagingHosts'),
+  join(userDataDir, 'NativeMessagingHosts'),
+].map((dir) => {
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, `${HOST}.json`);
+  const existed = existsSync(target);
+  if (!existed) copyFileSync(REAL_MANIFEST, target);
+  return { target, existed };
+});
+
+// The companion only writes to folders its picker returned; register the test folder.
+execFileSync(join(homedir(), '.grabbr/venv/bin/python'), ['-c', `import sys; sys.path.insert(0, '${homedir()}/.grabbr/host'); import folders; folders.remember('${DEST}')`]);
+
+const context = await chromium.launchPersistentContext(userDataDir, {
+  channel: 'chromium',
+  headless: true,
+  viewport: { width: 1280, height: 800 },
+  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+});
+
+const cleanup = async () => {
+  await context.close().catch(() => {});
+  for (const m of extraManifests) if (!m.existed) rmSync(m.target, { force: true });
+  rmSync(userDataDir, { recursive: true, force: true });
+};
+
+try {
+  let [worker] = context.serviceWorkers();
+  worker ??= await context.waitForEvent('serviceworker');
+  const extId = new URL(worker.url()).host;
+  console.log('extension id', extId);
+
+  const yt = context.pages()[0] ?? (await context.newPage());
+  await yt.goto(VIDEO, { waitUntil: 'domcontentloaded' });
+
+  // Preferences: a fixed folder, so the macOS picker doesn't open during tests.
+  await worker.evaluate(async ([dest, q, f]) => {
+    await chrome.storage.local.set({
+      grabPrefs: { mode: 'video', video: { quality: q, format: f }, audio: { format: 'wav' }, subs: 'off', dest: { kind: 'folder', path: dest } },
+    });
+  }, [DEST, process.env.E2E_QUALITY ?? '720', process.env.E2E_FORMAT ?? 'mp4_h264']);
+
+  const openPanel = async () => {
+    const pagePromise = context.waitForEvent('page');
+    await worker.evaluate((url) => chrome.windows.create({ url, type: 'popup', width: 400, height: 900 }), `chrome-extension://${extId}/sidepanel.html`);
+    const panel = await pagePromise;
+    await panel.setViewportSize({ width: 400, height: 900 });
+    await panel.waitForLoadState('domcontentloaded');
+    return panel;
+  };
+
+  let panel = await openPanel();
+  await panel.getByText('Companion on').waitFor({ timeout: 20000 });
+  await panel.locator('section img').first().waitFor({ timeout: 60000 }); // probe finished (thumbnail shown)
+  await panel.waitForTimeout(600);
+  await panel.screenshot({ path: join(SHOTS, 'p1-video.png') });
+  console.log('probe ok:', await panel.getByRole('heading', { level: 2 }).first().innerText());
+
+  if (scenario === 'shots' || scenario === 'grab') {
+    await panel.getByRole('tab', { name: 'Audio' }).click();
+    await panel.waitForTimeout(500);
+    await panel.screenshot({ path: join(SHOTS, 'p1-audio.png') });
+    await panel.getByRole('tab', { name: 'Video' }).click();
+  }
+
+  const newestJob = () => worker.evaluate(() => globalThis.grabbr.state.jobs[0]);
+  const waitForNewJob = async (knownId) => {
+    for (let i = 0; i < 300; i++) {
+      const job = await newestJob();
+      if (job && job.id !== knownId) return job;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error('no new job appeared');
+  };
+  const waitForStatus = async (id, statuses, timeoutMs) => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const job = await worker.evaluate((jid) => globalThis.grabbr.state.jobs.find((j) => j.id === jid), id);
+      if (job && statuses.includes(job.status)) return job;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    throw new Error(`job ${id} never reached ${statuses}`);
+  };
+
+  if (scenario === 'grab') {
+    const known = (await newestJob())?.id;
+    await panel.getByRole('button', { name: /Grab video/ }).click();
+    const job = await waitForNewJob(known);
+    const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 120000);
+    console.log('job', finished.status, finished.paths, finished.error);
+    await panel.waitForTimeout(400);
+    await panel.screenshot({ path: join(SHOTS, 'p1-done.png') });
+    console.log('grab done');
+  }
+
+  if (scenario === 'close-panel') {
+    // Long video; close the panel mid-download; the job must keep going.
+    const known = (await newestJob())?.id;
+    await panel.getByRole('button', { name: /Grab video/ }).click();
+    const started = await waitForNewJob(known);
+    await waitForStatus(started.id, ['running'], 60000);
+    await new Promise((r) => setTimeout(r, 3000));
+    const before = await worker.evaluate(() => globalThis.grabbr.state.jobs[0]);
+    console.log('before close:', before.status, before.percent);
+    await panel.close();
+    await new Promise((r) => setTimeout(r, 8000));
+    const during = await worker.evaluate(() => globalThis.grabbr.state.jobs[0]);
+    console.log('panel closed 8s later:', during.status, during.percent);
+    panel = await openPanel();
+    await panel.getByRole('button', { name: /Queue/ }).click();
+    await panel.screenshot({ path: join(SHOTS, 'p1-reopened.png') });
+    const job = await worker.evaluate(() => globalThis.grabbr.state.jobs[0]);
+    console.log('after reopen:', job.status, job.percent);
+    await panel.getByRole('button', { name: /^Cancel / }).first().click();
+    const end = await waitForStatus(started.id, ['cancelled', 'done', 'error'], 20000);
+    console.log('after cancel click:', end.status);
+  }
+} finally {
+  await cleanup();
+}

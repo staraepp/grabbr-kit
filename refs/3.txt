@@ -1,0 +1,570 @@
+GRABBR DEV REFERENCE 3 -- MEDIA PIPELINE
+=========================================
+Scope: Python 3.12 companion on Mac mini M2 Pro (arm64, 16 GB). Downloads with
+yt-dlp (embedded), post-processes with ffmpeg / pedalboard / librosa / demucs /
+PySceneDetect. Personal, local-only use.
+Compiled: 2026-09-28. Versions seen on PyPI that day:
+  yt-dlp 2026.8.19 | yt-dlp-ejs 0.8.0 | pedalboard 0.9.25 | librosa 1.0.0
+  demucs 4.1.0 (2026-07-11) | scenedetect 0.7.1 | beat-this 1.1.0 | madmom 0.16.1 (2018)
+Legend: VERIFIED-LOCAL = I ran it (Linux, ffmpeg 6.1, yt-dlp 2026.8.19,
+librosa 0.11, scenedetect 0.7.1, pedalboard 0.9.25). UNVERIFIED = not confirmed.
+
+Install baseline (macOS):
+  brew install ffmpeg deno
+  pip install -U "yt-dlp[default]"      # pulls yt-dlp-ejs; "[default,deno]" also exists
+  pip install pedalboard librosa scenedetect[opencv] demucs beat-this
+
+
+----------------------------------------------------------------------------
+1. YT-DLP EMBEDDED AS A LIBRARY
+----------------------------------------------------------------------------
+Sources: https://github.com/yt-dlp/yt-dlp (README "EMBEDDING YT-DLP")
+         https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/YoutubeDL.py (option docstring)
+         https://github.com/yt-dlp/yt-dlp/blob/master/devscripts/cli_to_api.py
+
+1.1 Basics
+- Python >= 3.10 required. Use `with yt_dlp.YoutubeDL(opts) as ydl:`.
+- The full option list lives in the YoutubeDL class docstring (help(yt_dlp.YoutubeDL)).
+- Easiest way to get the API dict for any CLI flags: run devscripts/cli_to_api.py
+  from a repo checkout with the CLI flags; it prints the equivalent params.
+- extract_info() return is "dict-like", not guaranteed JSON-serialisable. Run it
+  through ydl.sanitize_info(info) before json.dumps / sending to the extension.
+- Never parse stdout. Use hooks + a custom logger object (debug/info/warning/error).
+
+1.2 CLI -> API translations (VERIFIED-LOCAL via cli_to_api.py)
+  -S vcodec:h264,res,acodec:m4a  -> 'format_sort': ['vcodec:h264','res','acodec:m4a']
+  --merge-output-format mp4      -> 'merge_output_format': 'mp4'
+  --write-subs --sub-langs en.*  -> 'writesubtitles': True, 'subtitleslangs': ['en.*']
+  --write-auto-subs              -> 'writeautomaticsub': True
+  --embed-subs                   -> postprocessors += {'key':'FFmpegEmbedSubtitle',
+                                                        'already_have_subtitle': True}
+                                    (already_have_subtitle=True means keep the .vtt/.srt too)
+  -x --audio-format wav          -> 'format':'bestaudio/best', 'final_ext':'wav',
+                                    postprocessors += {'key':'FFmpegExtractAudio',
+                                    'preferredcodec':'wav','preferredquality':'5',
+                                    'nopostoverwrites':False}
+  --download-sections "*10-20"   -> 'download_ranges': download_range_func([], [[10, 20]])
+  --force-keyframes-at-cuts      -> 'force_keyframes_at_cuts': True
+  --restrict-filenames           -> 'restrictfilenames': True
+  -o TEMPLATE                    -> 'outtmpl': {'default': TEMPLATE}  (a plain str also works)
+- preferredcodec also accepts mp3/m4a/opus/flac/etc. For mp3, preferredquality
+  '0' = best VBR; or pass a bitrate like '320'.
+- Subtitles: sub languages are regexes. Note: per the PO Token Guide, the `web`
+  and `web_safari` clients need a PO token for subtitles (see 1.8).
+
+1.3 Format selection for AE/Premiere-friendly files
+- Goal: H.264 video + AAC audio in MP4 (VP9/AV1/Opus cause import pain).
+- Use 'format': 'bv*+ba/b' plus 'format_sort': ['vcodec:h264','res','acodec:m4a']
+  and 'merge_output_format': 'mp4'. Sorting prefers h264 but still falls back to
+  other codecs if h264 is missing (it is a preference, not a filter).
+- Hard filter alternative: 'format': 'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]'.
+- YouTube usually only offers H.264 up to 1080p; 1440p/4K are VP9/AV1 (widely
+  reported, UNVERIFIED as a current guarantee). If the user wants 4K, download best
+  and transcode with ffmpeg (h264_videotoolbox is fast on M2; libx264 is higher quality).
+
+1.4 Probing (extract_info with download=False)
+Useful keys: id, title, uploader, channel, duration (s, may be None), thumbnail,
+thumbnails (list), chapters (list of {start_time,end_time,title} or None),
+subtitles / automatic_captions ({lang: [{ext,url,...}]}), formats (list),
+webpage_url, extractor_key, upload_date (YYYYMMDD), is_live, _type ('playlist').
+
+  # probe.py -- ORIGINAL
+  import yt_dlp
+
+  def probe(url: str) -> dict:
+      opts = {"quiet": True, "skip_download": True, "noplaylist": True}
+      with yt_dlp.YoutubeDL(opts) as ydl:
+          info = ydl.sanitize_info(ydl.extract_info(url, download=False))
+      if info.get("_type") == "playlist":
+          raise ValueError("playlist URL; pick an entry first")
+      return {
+          "id": info["id"],
+          "title": info.get("title"),
+          "uploader": info.get("uploader") or info.get("channel"),
+          "duration": info.get("duration"),
+          "thumbnail": info.get("thumbnail"),
+          "chapters": [(c["start_time"], c["end_time"], c.get("title"))
+                       for c in info.get("chapters") or []],
+          "subs": sorted(info.get("subtitles") or {}),
+          "auto_subs": len(info.get("automatic_captions") or {}),
+          "heights": sorted({f["height"] for f in info.get("formats", [])
+                             if f.get("height")}),
+          "source": info.get("extractor_key"),
+      }
+
+1.5 progress_hooks / postprocessor_hooks (shape from YoutubeDL docstring + downloader/common.py)
+progress hook dict:
+  status: "downloading" | "finished" | "error"  (check first, ignore unknown)
+  info_dict, filename (always), tmpfilename, downloaded_bytes, total_bytes (None if
+  unknown), total_bytes_estimate, elapsed (s), eta (s|None), speed (B/s|None),
+  fragment_index, fragment_count
+  Private preformatted strings are also injected by the downloader:
+  _percent_str, _eta_str, _speed_str, _total_bytes_str ... These are underscore
+  (internal) and may contain ANSI colour codes -> compute your own % instead.
+  "finished" fires once PER FILE (video and audio separately before merge), so
+  the UI should expect 2 progress runs for bv+ba.
+postprocessor hook dict:
+  status: "started" | "processing" | "finished"; postprocessor: name, e.g.
+  "Merger", "FFmpegExtractAudio", "MoveFiles"; info_dict.
+Final path: info["requested_downloads"][0]["filepath"] after extract_info(download=True)
+  (VERIFIED-LOCAL).
+
+1.6 Download with progress + range + cancel -- ORIGINAL (hooks VERIFIED-LOCAL)
+  import threading, yt_dlp
+  from yt_dlp.utils import download_range_func, DownloadCancelled
+
+  cancel = threading.Event()               # .set() from your API handler
+
+  def on_progress(d):
+      if cancel.is_set():
+          raise DownloadCancelled("cancelled by user")
+      if d["status"] == "downloading":
+          total = d.get("total_bytes") or d.get("total_bytes_estimate")
+          pct = 100 * d.get("downloaded_bytes", 0) / total if total else None
+          push_ws({"pct": pct, "speed": d.get("speed"), "eta": d.get("eta")})
+
+  def grab(url, out_dir, start=None, end=None):
+      opts = {"paths": {"home": out_dir},
+              "outtmpl": "%(title).80B [%(id)s].%(ext)s",
+              "restrictfilenames": True, "noprogress": True,
+              "format": "bv*+ba/b",
+              "format_sort": ["vcodec:h264", "res", "acodec:m4a"],
+              "merge_output_format": "mp4",
+              "progress_hooks": [on_progress]}
+      if start is not None:
+          opts["download_ranges"] = download_range_func(None, [(start, end)])
+          opts["force_keyframes_at_cuts"] = True       # re-encodes -> precise cut
+      with yt_dlp.YoutubeDL(opts) as ydl:
+          info = ydl.extract_info(url, download=True)
+      return info["requested_downloads"][0]["filepath"]
+
+Notes:
+- download_range_func(chapters, ranges, from_info=False): chapters = list of
+  regexes matched against chapter titles; ranges = list of (start, end) seconds;
+  negative values count from the end. download_ranges itself may be ANY callable
+  (info_dict, ydl) -> iterable of {start_time, end_time, title?, index?}.
+- Ranges are fetched through ffmpeg; without force_keyframes_at_cuts the cut
+  snaps to keyframes (see issue #8011). With it, the section is re-encoded.
+- Cancel: DownloadCancelled is re-raised out of ydl.download()/extract_info()
+  (YoutubeDL.__download_wrapper). Catch it in your worker. A *.part file stays
+  behind -- delete it (tmpfilename from the last hook call). Any other exception
+  raised in a hook also aborts but surfaces as a generic error.
+- Run each job in its own thread/process with its own YoutubeDL instance; don't
+  share one instance across threads (UNVERIFIED thread-safety; safest assumption).
+
+1.7 outtmpl + sanitisation
+- Fields are sanitised for the OS automatically; 'restrictfilenames' further
+  limits to ASCII, no spaces/&. Literal template text is NOT rewritten
+  (my test "%(title)s [%(id)s]" still produced a space + brackets).
+- %(title).80B truncates to 80 BYTES (safe for multibyte titles); 'trim_file_name'
+  caps the whole name. Use 'paths': {'home': dir, 'temp': dir2} to keep partials apart.
+- Include %(id)s so re-downloads are idempotent.
+
+1.8 YouTube reality check, late 2026
+Sources: https://github.com/yt-dlp/yt-dlp/wiki/EJS
+         https://github.com/yt-dlp/yt-dlp/issues/15012 (announcement, 2025-11-12)
+         https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide
+         https://github.com/yt-dlp/yt-dlp/issues/12482 (SABR)
+         https://github.com/yt-dlp/yt-dlp/wiki/Extractors
+- JS runtime is REQUIRED for full YouTube support since 2025.11.12. Without it
+  you get a "deprecated" warning and missing formats.
+  * Install: `brew install deno` + `pip install -U "yt-dlp[default]"` (the default
+    extra pins yt-dlp-ejs==0.8.0 as of 2026.8.19). Standalone binaries bundle EJS.
+  * Supported (EJS wiki, current): deno >= 2.3.0 (recommended, only one enabled by
+    default), node >= 22, quickjs/quickjs-ng, bun (deprecated). The 2025
+    announcement listed lower minimums; trust the wiki.
+  * API: 'js_runtimes': {'deno': {'path': '/opt/homebrew/bin/deno'}} (dict of
+    runtime -> config; default {'deno': {}}). Optional
+    'remote_components': ['ejs:github'] lets yt-dlp fetch EJS scripts if the pip
+    package is missing (off by default).
+  * GUI-launched Python on macOS may not have /opt/homebrew/bin on PATH -> pass
+    the explicit deno path.
+- SABR: YouTube serves some clients (notably `web`, `web_safari`) SABR-only
+  streams. yt-dlp 2026.8.19 has no SABR downloader; it skips those formats with a
+  "YouTube is forcing SABR streaming" message. Default clients in 2026.8.19
+  source: ('visionos', 'web'); with cookies: ('web_embedded','tv_downgraded','web').
+  These change often -- don't hardcode player_client unless debugging.
+- PO tokens: required for GVS (media) on web, web_safari, mweb, tv_simply,
+  web_music, web_creator, android, ios; not required for tv, web_embedded,
+  android_vr. Tokens are now bound to video ID. yt-dlp cannot mint them itself;
+  recommended provider plugins: bgutil-ytdlp-pot-provider, yt-dlp-getpot-wpc.
+  For a single home user on a residential IP this is usually not needed.
+- Datacenter IPs: "Sign in to confirm you're not a bot" hits VPS/cloud IPs far
+  harder than home connections (tunelio.dev guide; widely reported). => Run
+  GRABBR's downloader on the Mac mini, NOT the staraep.fun VPS.
+- Rate limits (Extractors wiki): guest ~300 videos/h, logged-in ~2000 videos/h.
+  Cookies risk a temporary/permanent account ban -- if ever needed use a
+  throwaway account ('cookiesfrombrowser': ('chrome',)). Add 'sleep_interval'
+  for batches.
+- Update: `pip install -U "yt-dlp[default]"` (weekly-ish breakages are normal).
+  In-app: expose an "update engine" button that runs pip -U in the venv and
+  restarts the worker. yt_dlp.version.__version__ gives the running version.
+  'warn_when_outdated' warns if > 90 days old.
+
+1.9 TikTok extractor status
+Sources: https://github.com/yt-dlp/yt-dlp/issues/17500 , #15629 , #15506 , #14508
+- Single-video URLs work in 2026.8.19 per recent reports; the user/profile
+  extractor fails intermittently ("Unable to extract secondary user ID", 2026.08).
+- Recurring pattern through 2025-26: "Unable to extract webpage video data"
+  breakages fixed by updates -> update first. curl_cffi impersonation
+  (pip "yt-dlp[default,curl-cffi]", 'impersonate' option) sometimes helps
+  (UNVERIFIED for TikTok specifically right now).
+- TikTok formats are typically H.264 or H.265/bytevc1; force h264 via format_sort
+  as above (UNVERIFIED which codecs TikTok currently serves).
+
+
+----------------------------------------------------------------------------
+2. FFMPEG AUDIO CHAIN
+----------------------------------------------------------------------------
+Sources: https://github.com/FFmpeg/FFmpeg/blob/master/doc/filters.texi
+         `ffmpeg -h filter=NAME` on ffmpeg 6.1 (VERIFIED-LOCAL)
+         http://k.ylo.ph/2016/04/04/loudnorm.html (loudnorm author)
+         https://dev.to/masonwritescode/two-pass-loudness-normalization-with-ffmpeg-loudnorm-the-right-way-1nm3
+
+2.1 loudnorm facts
+- Options: I (-70..-5, default -24), LRA (1..50 in current builds, default 7),
+  TP (-9..0, default -2), measured_I/LRA/TP/thresh, offset, linear (default
+  true), dual_mono, print_format none|json|summary; master also has stats_file.
+  NOTE: an AI summary of ffmpeg.org gave defaults -23/-1.5 -- that's wrong for
+  current builds; the texi + local help both say -24/-2.
+- Dynamic mode upsamples to 192 kHz internally -> ALWAYS append aresample=48000
+  (or -ar 48000) or you get a 192k file.
+- Linear mode only happens if all four measured_* are given AND target LRA >=
+  source LRA AND the gain won't push true peak above TP. Otherwise it silently
+  falls back to dynamic. Check "normalization_type" in the pass-2 JSON.
+  For loud music at -14, pick LRA ~11+ and TP -1 so linear usually succeeds.
+- JSON stats are printed to stderr at the end; grab the last {...} block.
+
+2.2 Two-pass to -14 LUFS -- ORIGINAL (VERIFIED-LOCAL: result -13.9 LUFS, linear, 48 kHz)
+  import json, re, subprocess
+
+  def _stats(stderr):
+      return json.loads(re.findall(r"\{[^{}]*\}", stderr)[-1])
+
+  def loudnorm_2pass(src, dst, I=-14.0, TP=-1.0, LRA=11.0):
+      base = f"I={I}:TP={TP}:LRA={LRA}"
+      p1 = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", src,
+                           "-af", f"loudnorm={base}:print_format=json",
+                           "-f", "null", "-"], capture_output=True, text=True, check=True)
+      m = _stats(p1.stderr)
+      af = (f"loudnorm={base}:linear=true"
+            f":measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+            f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
+            f":offset={m['target_offset']}:print_format=json,aresample=48000")
+      p2 = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", src,
+                           "-af", af, "-c:a", "pcm_s24le", dst],
+                          capture_output=True, text=True, check=True)
+      return m, _stats(p2.stderr)["normalization_type"]   # want "linear"
+
+- For video files add "-c:v copy" and choose "-c:a aac -b:a 320k".
+
+2.3 Verify with ebur128
+  ffmpeg -hide_banner -nostats -i out.wav -af ebur128=peak=true -f null -
+  -> Summary block: "I: -13.9 LUFS", LRA, "True peak: Peak: x dBFS".
+  Tolerance of +/-0.5 LU vs target is normal. Use framelog=quiet to drop
+  per-frame spam; metadata=1 injects lavfi.r128.* per frame for programmatic use.
+
+2.4 Silence trim (silenceremove)
+- Key options: start_periods, start_threshold (dB accepted: -50dB),
+  start_silence (silence to KEEP), start_duration; stop_periods (-9000..9000),
+  stop_threshold, stop_duration, stop_silence; detection avg|rms(default)|peak|
+  median|ptp|dev; window (default 0.02 s). Ranges shown by ffmpeg 6.1.
+- Leading only:  silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05
+- Trailing: stop_periods=-1 trims silence gaps EVERYWHERE, including mid-song
+  pauses -- usually not wanted. Safer trailing trim (VERIFIED-LOCAL):
+    silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,
+    areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,
+    areverse
+  areverse buffers the whole stream in RAM -- fine for songs, not for hours.
+- Trim BEFORE loudnorm (silence affects the measurement).
+
+2.5 Fades (afade)
+- afade=t=in:st=0:d=0.5 ; afade=t=out:st=<dur-d>:d=<d>. Fade-out needs the
+  duration: take it from ffprobe AFTER trimming/tempo change
+  (ffprobe -v error -show_entries format=duration -of csv=p=0 file).
+- curve= tri (default) | qsin | esin | hsin | log | ipar | qua | cub | squ ...
+
+2.6 Speed / "slowed" / "sped up"
+- atempo: tempo change without pitch change. Range 0.5..100 (texi + ffmpeg 6.1
+  help). Values > 2 SKIP samples instead of blending, so for quality chain
+  instances: atempo=sqrt(3),atempo=sqrt(3). Older builds only allowed 0.5..2
+  (hence the old "chain it" advice everywhere).
+- Pitch-dropping "slowed" (vinyl style: tempo AND pitch drop together):
+    asetrate=44100*0.85,aresample=44100      (use the file's real input rate)
+  asetrate only relabels the rate; aresample converts back. Factor 0.85 ~= -2.8
+  semitones (12*log2(0.85)). "Nightcore": factor > 1.
+- Pitch-preserving: atempo. Pitch-only shift: asetrate+aresample+atempo(1/f).
+  (ffmpeg's rubberband filter is higher quality if the build has librubberband;
+  Homebrew ffmpeg inclusion UNVERIFIED -- check `ffmpeg -filters | grep rubber`.)
+
+2.7 Suggested chain order
+  silence trim -> speed/pitch -> reverb (pedalboard) -> loudnorm 2-pass
+  (+aresample=48000) -> fades -> ebur128 verify. Keep intermediates as
+  24-bit or float WAV; encode to mp3/aac only at the end.
+
+
+----------------------------------------------------------------------------
+3. REVERB WITH SPOTIFY PEDALBOARD
+----------------------------------------------------------------------------
+Sources: https://github.com/spotify/pedalboard , https://pypi.org/project/pedalboard/
+- pedalboard 0.9.25 (2026-09-09). Wheels include macosx_11_0_arm64 for cp312
+  (checked PyPI file list) -> Apple Silicon native, no compile. README claims
+  testing on Python 3.10-3.15.
+- Reverb params and defaults (VERIFIED-LOCAL via attribute read):
+  room_size 0.5, damping 0.5, wet_level 0.33, dry_level 0.4, width 1.0,
+  freeze_mode 0.0 (all 0..1). It's a Freeverb-style algorithmic reverb.
+- I/O: from pedalboard.io import AudioFile. read(f.frames) returns float32
+  ndarray shaped (channels, samples). AudioFile(path, "w", samplerate, num_channels).
+  .resampled_to(sr) resamples on the fly with O(1) memory. Reading mp3/m4a on
+  macOS works via CoreAudio (UNVERIFIED for every codec -- convert to wav first
+  if in doubt).
+- Output length == input length (VERIFIED-LOCAL), so the reverb tail gets cut.
+  Pad with ~2-4 s of zeros before processing (np.pad on axis 1), then trim
+  trailing silence.
+
+  from pedalboard import Pedalboard, Reverb
+  from pedalboard.io import AudioFile
+  import numpy as np
+  with AudioFile("in.wav") as f:
+      audio, sr = f.read(f.frames), f.samplerate
+  audio = np.pad(audio, ((0, 0), (0, int(sr * 3))))
+  wet = Pedalboard([Reverb(room_size=0.8, wet_level=0.25, dry_level=0.8)])(audio, sr)
+  with AudioFile("rev.wav", "w", sr, wet.shape[0]) as f:
+      f.write(wet)
+
+- Typical "slowed + reverb" preset: asetrate 0.85 then room_size 0.75-0.9,
+  wet 0.25-0.35 (taste, not from a source).
+- Peak can exceed 0 dBFS after reverb in float; loudnorm afterwards fixes level,
+  but don't write int16 before that.
+
+
+----------------------------------------------------------------------------
+4. BPM / BEATS / DOWNBEATS / KEY
+----------------------------------------------------------------------------
+Sources: https://librosa.org/doc/latest/generated/librosa.beat.beat_track.html
+         https://github.com/librosa/librosa/blob/main/docs/changelog.rst
+         https://github.com/CPJKU/beat_this , https://pypi.org/project/madmom/
+         https://gist.github.com/bmcfee/1f66825cef2eb34c839b42dddbad49fd
+         http://rnhart.net/articles/key-finding/
+
+4.1 librosa
+- librosa 1.0.0 released 2026-08-11, requires Python >= 3.12 (fine for GRABBR).
+  No beat_track API change noted in the 1.0 changelog; keyword-only args.
+- beat_track(y=, sr=, hop_length=512, start_bpm=120, tightness=100, trim=True,
+  units='frames', ...) -> (tempo, beats). tempo is an ndarray of shape (1,) in
+  0.10.2+/0.11 (VERIFIED-LOCAL) -> use float(np.atleast_1d(tempo)[0]).
+- Frames -> seconds: librosa.frames_to_time(beats, sr=sr, hop_length=512), or
+  pass units='time'.
+- Octave errors (half/double tempo) are common; offer x2 / /2 buttons in UI.
+- Beat timestamps are what AE markers want (write them as a JSON/CSV the CEP
+  panel or a JSX script can turn into layer markers).
+
+4.2 Downbeats
+- librosa has no downbeat tracker.
+- madmom: PyPI stuck at 0.16.1 (Nov 2018, classifiers up to Py 3.7); does not
+  pip-install cleanly on modern Python. GitHub main can be installed from git
+  (pip install git+https://github.com/CPJKU/madmom.git), which beat_this uses for
+  its optional DBN. Treat madmom as legacy.
+- beat_this (CPJKU, ISMIR 2024): pip install beat-this (1.1.0, 2026-04-14).
+  Returns beats AND downbeats in seconds:
+    from beat_this.inference import File2Beats
+    beats, downbeats = File2Beats(checkpoint_path="final0", device="cpu", dbn=False)(path)
+  Needs torch; madmom only for dbn=True. device="mps" is UNVERIFIED (README
+  documents cuda/cpu); CPU is fine for song-length files (speed UNVERIFIED).
+- Cheap fallback: downbeats = beats[::4] (assumes 4/4 and that beat 0 is "1";
+  often off by 1-3 beats). Let the user nudge the phase.
+
+4.3 Key (Krumhansl-Schmuckler with Krumhansl-Kessler profiles)
+- Profiles index 0 = tonic, then ascending semitones (confirmed identical in the
+  bmcfee gist and rnhart.net article):
+    MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+    MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+- Method: mean chroma_cqt over the song (12 bins, C first), correlate against
+  all 12 rotations of both profiles; highest Pearson r wins.
+- Relative major/minor confusion (C major vs A minor) is the classic failure;
+  show top-2. Using librosa.effects.harmonic() first reduces drum smear.
+
+4.4 BPM + key -- ORIGINAL (VERIFIED-LOCAL: C-E-G test chord -> "C major")
+  import numpy as np, librosa
+
+  MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+  MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+  NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+  def analyse(path):
+      y, sr = librosa.load(path, sr=22050, mono=True)
+      tempo, frames = librosa.beat.beat_track(y=y, sr=sr)
+      bpm = float(np.atleast_1d(tempo)[0])
+      beats = librosa.frames_to_time(frames, sr=sr)
+      chroma = librosa.feature.chroma_cqt(y=librosa.effects.harmonic(y), sr=sr).mean(axis=1)
+      scores = sorted(((np.corrcoef(chroma, np.roll(p, k))[0, 1], f"{NOTES[k]} {name}")
+                       for p, name in ((MAJOR, "major"), (MINOR, "minor"))
+                       for k in range(12)), reverse=True)
+      return {"bpm": round(bpm, 1),
+              "beats": beats.round(3).tolist(),
+              "downbeats_naive": beats[::4].round(3).tolist(),
+              "key": scores[0][1], "alt_key": scores[1][1],
+              "confidence": round(float(scores[0][0]), 3)}
+
+
+----------------------------------------------------------------------------
+5. STEMS WITH DEMUCS
+----------------------------------------------------------------------------
+Sources: https://github.com/facebookresearch/demucs (archived notice)
+         https://github.com/adefossez/demucs (README, docs/release.md, docs/api.md)
+         https://pypi.org/project/demucs/ , https://pypi.org/project/demucs-torchcodec/
+         https://github.com/ssmall256/demucs-mlx
+- Maintenance: facebookresearch/demucs says it is no longer maintained. The
+  author's fork adefossez/demucs calls itself "the officially maintained Demucs"
+  but warns of slow replies and no new features. It DID ship v4.1.0 on
+  2026-07-11 to PyPI as `demucs`: pyproject/uv packaging, Python >= 3.10,
+  torch >= 2.1, torchaudio removed from inference (decoding via sphn, ffmpeg
+  fallback; ffmpeg now required for flac out), weights now fetched from
+  HuggingFace hub as safetensors (repos adefossez/HTDemucs, adefossez/HTDemucs-ft,
+  ...; falls back to the legacy AWS URLs), fixes for torch >= 2.6 loading.
+  => `pip install -U demucs` is fine in 2026; no fork needed.
+- Other forks: demucs-torchcodec (PyPI 0.2.0, 2026-09-17, CLI `demucs-torchcodec`)
+  -- largely superseded by 4.1.0's torchaudio removal. demucs-mlx (MLX port for
+  Apple Silicon, claims large speedups; UNVERIFIED quality parity, third party).
+- Models: htdemucs (default, 4 stems), htdemucs_ft (fine-tuned bag of 4 models,
+  ~4x slower, slightly better), htdemucs_6s (adds guitar, piano; piano is weak),
+  hdemucs_mmi, mdx, mdx_extra, mdx_q/mdx_extra_q (quantised, smaller).
+- Download size: htdemucs is a single checkpoint (sig 955717e8); htdemucs_ft is
+  4 checkpoints. Commonly cited ~80 MB per htdemucs checkpoint -- UNVERIFIED
+  (HF page not reachable from my environment). Cached under the HF cache
+  (~/.cache/huggingface) in 4.1.0 (UNVERIFIED exact path; older versions used
+  ~/.cache/torch/hub/checkpoints).
+- Device: 4.1.0's `-d` default is cuda if available, else MPS if
+  torch.backends.mps.is_available(), else cpu (read from separate.py). So on the
+  M2 it uses MPS automatically; `-d mps` just makes it explicit. `-d cpu` if MPS
+  errors out.
+- Speed stated by sources: README says CPU processing ~1.5x track duration;
+  GPU needs ~7 GB VRAM at default settings (unified memory on M2, 16 GB is OK
+  but close with other apps open); `--segment` lowers memory (HT models max
+  7.8 s segment). MPS speed not stated officially -- UNVERIFIED.
+- --two-stems=vocals -> outputs vocals.wav + no_vocals.wav. It still separates
+  all 4 stems internally then sums, so NOT faster. --other-method none|add|minus
+  controls how no_{stem} is made.
+- Output layout: separated/<MODEL>/<TRACK_NAME>/{drums,bass,other,vocals}.wav,
+  stereo 44.1 kHz. -o changes root; --filename "{track}/{stem}.{ext}" default;
+  --mp3 / --flac / --int24 / --float32 for format. -j N parallel jobs (more RAM).
+- CLI (run in a subprocess -- isolates torch memory, easy to kill = cancel):
+    python -m demucs -n htdemucs --two-stems=vocals -d mps -o OUT "song.wav"
+- Python API (demucs.api, present in 4.1.0 wheel):
+    import demucs.api
+    sep = demucs.api.Separator(model="htdemucs", device="mps", segment=7)
+    origin, stems = sep.separate_audio_file("song.wav")    # stems: {name: tensor}
+    for name, t in stems.items():
+        demucs.api.save_audio(t, f"out/{name}.wav", samplerate=sep.samplerate)
+  Separator(callback=fn) reports per-chunk progress; 4.1.0 notes that aborting
+  from the callback cancels pending chunks. Simple option: demucs.separate.main([...argv]).
+
+
+----------------------------------------------------------------------------
+6. SCENE CUTS WITH PYSCENEDETECT
+----------------------------------------------------------------------------
+Sources: https://www.scenedetect.com/docs/latest/api.html
+         https://pypi.org/project/scenedetect/ ; signatures VERIFIED-LOCAL (0.7.1)
+- Install: pip install "scenedetect[opencv]" (needs OpenCV; opencv-python has
+  arm64 mac wheels). Docs say API still evolving -- pin < 0.8.
+- detect(video_path, detector, stats_file_path=None, show_progress=False,
+  start_time=None, end_time=None, start_in_scene=False, backend='opencv')
+  -> list[(start FrameTimecode, end FrameTimecode)]. Empty list if no cuts
+  (unless start_in_scene=True -> one scene).
+- ContentDetector(threshold=27.0, min_scene_len=15, weights=..., luma_only=False,
+  kernel_size=None, filter_mode=MERGE). Lower threshold = more cuts.
+  min_scene_len in frames (also accepts seconds/timecode in 0.7).
+- AdaptiveDetector(adaptive_threshold=3.0, min_scene_len=15, window_width=2,
+  min_content_val=15.0, ...). Better with fast camera motion (fewer false cuts).
+- Seconds: in 0.7.1 use the `.seconds` property; get_seconds() still works but
+  emits DeprecationWarning (VERIFIED-LOCAL).
+    from scenedetect import detect, AdaptiveDetector
+    scenes = detect("clip.mp4", AdaptiveDetector())
+    cuts = [start.seconds for start, _ in scenes[1:]]      # boundaries
+- Speed: it decodes every frame; for long videos detect on a downscaled proxy
+  or restrict with start_time/end_time.
+
+
+----------------------------------------------------------------------------
+7. FRAME-ACCURATE CLIPPING WITH FFMPEG
+----------------------------------------------------------------------------
+Sources: https://github.com/FFmpeg/FFmpeg/blob/master/doc/ffmpeg.texi (-ss, -accurate_seek)
+         https://trac.ffmpeg.org/wiki/Seeking (UNVERIFIED fetch; widely cited)
+- -ss BEFORE -i (input seek): jumps to the nearest seek point (keyframe) before
+  the time. When transcoding, -accurate_seek (default on) decodes & discards up
+  to the exact time -> frame-accurate AND fast. With -c copy the extra pre-roll
+  is kept (starts at the keyframe).
+- -ss AFTER -i (output seek): decodes from the start and discards -> accurate but
+  slow for late timestamps. No accuracy advantage over input seek when re-encoding.
+- Stream copy cannot cut between keyframes. VERIFIED-LOCAL test (GOP 150 @30fps,
+  -ss 7.3 -t 2): -c copy gave 131 packets starting at pts -2.3 s (back to the
+  5.0 s keyframe, hidden via edit list -- some NLEs show the hidden frames);
+  re-encode gave exactly 60 frames starting at pts 0.
+- Recipe for AE/Premiere:
+    ffmpeg -ss START -i in.mp4 -t DUR -c:v libx264 -crf 16 -preset slow
+           -pix_fmt yuv420p -c:a aac -b:a 320k -movflags +faststart out.mp4
+  (h264_videotoolbox is much faster on M2; use -b:v or -q:v with it. For an
+  intermediate, ProRes: -c:v prores_ks -profile:v 3.)
+- Use -t (duration) rather than -to with input seeking; -to semantics relative
+  to input seek changed across versions (UNVERIFIED on 7.x/8.x -- -t is safe).
+- Frame-exact start by frame number: -ss (N / fps) with fps from ffprobe
+  r_frame_rate; VFR phone/TikTok footage: convert to CFR first (-fps_mode cfr -r 30).
+- Verify the first frame:
+    ffprobe -v error -select_streams v:0 -show_entries packet=pts_time,flags \
+            -of csv=p=0 out.mp4 | head -3      # first pts ~0 and flags K
+    ffmpeg -i out.mp4 -frames:v 1 first.png     # compare to
+    ffmpeg -ss START -i in.mp4 -frames:v 1 ref.png
+  Or compare with framemd5 on 1 frame. Also check nb_frames == DUR*fps.
+- yt-dlp alternative: download_ranges + force_keyframes_at_cuts does a
+  re-encode around the cut (section 1.6) -- good enough for most edits, but
+  for exact frames download full then cut locally.
+
+
+----------------------------------------------------------------------------
+QUICK GOTCHAS
+----------------------------------------------------------------------------
+- Keep everything in one venv; torch (demucs, beat_this) is the heavy part.
+- Put ffmpeg/deno absolute paths in config ('ffmpeg_location', js_runtimes path);
+  launchd/GUI processes have a minimal PATH.
+- Long jobs: run each stage in a subprocess or worker pool so cancel = kill.
+- Log yt-dlp version + extractor warnings into the job record; most failures
+  are "update yt-dlp" failures.
+
+
+----------------------------------------------------------------------------
+SOURCES
+----------------------------------------------------------------------------
+yt-dlp README / embedding ....... https://github.com/yt-dlp/yt-dlp
+YoutubeDL option docstring ...... https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/YoutubeDL.py
+download_range_func source ...... https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/utils/_utils.py
+cli_to_api ...................... https://github.com/yt-dlp/yt-dlp/blob/master/devscripts/cli_to_api.py
+yt-dlp PyPI ..................... https://pypi.org/project/yt-dlp/
+EJS wiki ........................ https://github.com/yt-dlp/yt-dlp/wiki/EJS
+JS runtime announcement ......... https://github.com/yt-dlp/yt-dlp/issues/15012
+yt-dlp-ejs ...................... https://github.com/yt-dlp/ejs
+PO Token Guide .................. https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide
+SABR issue ...................... https://github.com/yt-dlp/yt-dlp/issues/12482
+Extractors wiki (cookies/limits)  https://github.com/yt-dlp/yt-dlp/wiki/Extractors
+Bot-wall guide .................. https://tunelio.dev/blog/yt-dlp-sign-in-to-confirm-not-a-bot/
+Range/keyframe discussion ....... https://github.com/yt-dlp/yt-dlp/issues/8011
+TikTok issues ................... https://github.com/yt-dlp/yt-dlp/issues/17500
+                                  https://github.com/yt-dlp/yt-dlp/issues/15629
+                                  https://github.com/yt-dlp/yt-dlp/issues/14508
+FFmpeg filters (texi) ........... https://github.com/FFmpeg/FFmpeg/blob/master/doc/filters.texi
+FFmpeg CLI (texi) ............... https://github.com/FFmpeg/FFmpeg/blob/master/doc/ffmpeg.texi
+loudnorm author notes ........... http://k.ylo.ph/2016/04/04/loudnorm.html
+Two-pass loudnorm article ....... https://dev.to/masonwritescode/two-pass-loudness-normalization-with-ffmpeg-loudnorm-the-right-way-1nm3
+atempo/asetrate examples ........ https://hhsprings.bitbucket.io/docs/programming/examples/ffmpeg/manipulating_audio/atempo_asetrate_aresample.html
+pedalboard ...................... https://github.com/spotify/pedalboard
+librosa beat_track .............. https://librosa.org/doc/latest/generated/librosa.beat.beat_track.html
+librosa changelog (1.0) ......... https://github.com/librosa/librosa/blob/main/docs/changelog.rst
+beat_this ....................... https://github.com/CPJKU/beat_this
+madmom .......................... https://pypi.org/project/madmom/ , https://github.com/CPJKU/madmom
+K-S key profiles ................ https://gist.github.com/bmcfee/1f66825cef2eb34c839b42dddbad49fd
+                                  http://rnhart.net/articles/key-finding/
+Demucs (archived) ............... https://github.com/facebookresearch/demucs
+Demucs (maintained fork) ........ https://github.com/adefossez/demucs
+demucs PyPI ..................... https://pypi.org/project/demucs/
+demucs-torchcodec ............... https://pypi.org/project/demucs-torchcodec/
+demucs-mlx ...................... https://github.com/ssmall256/demucs-mlx
+PySceneDetect API ............... https://www.scenedetect.com/docs/latest/api.html

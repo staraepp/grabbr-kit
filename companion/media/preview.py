@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yt_dlp
 
 import paths
 from media.formats import base_options
 from media.tools import tool_paths
 from security import SupportedUrl
+import ytdl
 from ytlog import YtLogger
 
 log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def ensure_preview_audio(url: SupportedUrl) -> Path:
             "outtmpl": {"default": "preview.%(ext)s"},
             "logger": YtLogger("preview"),
         })
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with ytdl.session(url, opts) as ydl:
             ydl.extract_info(url.canonical, download=True)
         found = existing_preview(url)
         if not found:

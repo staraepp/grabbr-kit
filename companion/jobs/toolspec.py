@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from markers.build import DENSITIES, Density
+from media import topaz
 from media.formats import VIDEO_FORMATS, VIDEO_QUALITIES, InvalidRequest, VideoFormat, VideoQuality
 from media.ranges import ClipRange, parse_range
 from security import SupportedUrl, require_supported_url
@@ -23,13 +24,15 @@ class ToolSpec:
     scale: Literal[2, 4] = 2
     upscale_format: Literal["mp4", "prores"] = "mp4"
     model: Literal["fast", "detailed"] = "fast"
-    engine: Literal["auto", "ncnn", "torch"] = "auto"
+    engine: Literal["auto", "ncnn", "torch", "topaz"] = "auto"
+    topaz_model: str | None = None
 
     def describe(self, kind: str) -> str:
         where = f"Clip {self.clip.duration:.1f}s" if self.clip else "Whole video"
         if kind == "upscale":
             fmt = "ProRes 422" if self.upscale_format == "prores" else "MP4"
-            return f"Upscale {self.scale}× · {self.model} · {fmt} · {where}"
+            how = f"Topaz {self.topaz_model}" if self.engine == "topaz" else self.model
+            return f"Upscale {self.scale}× · {how} · {fmt} · {where}"
         if kind == "stems":
             return f"Stems · vocals + instrumental · {where}"
         dens = {"every": "every beat", "every2": "every 2nd beat", "downbeats": "downbeats"}[self.density]
@@ -45,7 +48,7 @@ class ToolSpec:
             "range": {"start": self.clip.start, "end": self.clip.end} if self.clip else None,
             "density": self.density, "sceneCuts": self.scene_cuts,
             "video": {"quality": self.quality, "format": self.video_format}, "normalize": self.normalize,
-            "upscale": {"scale": self.scale, "format": self.upscale_format, "model": self.model, "engine": self.engine},
+            "upscale": {"scale": self.scale, "format": self.upscale_format, "model": self.model, "engine": self.engine, "topazModel": self.topaz_model},
         }
 
 
@@ -72,11 +75,18 @@ def parse_tool_request(msg: dict[str, Any]) -> ToolSpec:
     up_fmt = up.get("format", "mp4")
     model = up.get("model", "fast")
     engine = up.get("engine", "auto")
-    if scale not in (2, 4) or isinstance(scale, bool) or up_fmt not in ("mp4", "prores") or model not in ("fast", "detailed") or engine not in ("auto", "ncnn", "torch"):
+    topaz_model = up.get("topazModel")
+    if scale not in (2, 4) or isinstance(scale, bool) or up_fmt not in ("mp4", "prores") or model not in ("fast", "detailed") or engine not in ("auto", "ncnn", "torch", "topaz"):
         raise InvalidRequest("Invalid upscale options")
+    if engine == "topaz":
+        # the id ends up inside an ffmpeg filter graph: strict shape here, membership checked at run time
+        if not isinstance(topaz_model, str) or not topaz.MODEL_ID.fullmatch(topaz_model):
+            raise InvalidRequest("Pick a Topaz model")
+    else:
+        topaz_model = None
     return ToolSpec(
         url=url, clip=clip, density=cast(Density, density), scene_cuts=bool(msg.get("sceneCuts", True)),
         quality=cast(VideoQuality, quality), video_format=cast(VideoFormat, fmt), normalize=bool(msg.get("normalize", True)),
-        scale=scale, upscale_format=up_fmt, model=model, engine=engine,
+        scale=scale, upscale_format=up_fmt, model=model, engine=engine, topaz_model=topaz_model,
     )
 

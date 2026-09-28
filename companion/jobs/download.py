@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import shutil
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,7 @@ from media.naming import build_basename
 from media.probe import pick_thumbnail
 from media.ranges import clip_suffix, within_one_frame
 from media.tools import tool_paths
+import ytdl
 from ytlog import YtLogger, clean_message
 
 log = logging.getLogger(__name__)
@@ -45,6 +48,17 @@ _PP_STAGES = {
     "FixupDuplicateMoov": "Fixing container",
     "FixupTimestamp": "Fixing container",
 }
+
+
+def youtube_wait(job: Job, registry: JobRegistry) -> Callable[[float], None]:
+    """Shows the YouTube cooldown on the job and lets Cancel interrupt it."""
+
+    def waiting(left: float) -> None:
+        if job.cancel_event.is_set():
+            raise DownloadCancelled("cancelled")
+        registry.progress(job, f"YouTube cooldown · {math.ceil(left)} s", None, None)
+
+    return waiting
 
 
 class ProgressTracker:
@@ -156,7 +170,7 @@ class Fetched:
 
 
 def _fetch(opts: dict[str, Any], spec: DownloadSpec, job: Job, registry: JobRegistry, tracker: ProgressTracker, suffix: str) -> dict[str, Any]:
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with ytdl.session(spec.url, opts, waiting=youtube_wait(job, registry)) as ydl:
         ydl.add_post_processor(_CountFiles(tracker), when="before_dl")
         raw = ydl.extract_info(spec.url.canonical, download=False, process=False)
         if raw.get("_type") in ("url", "url_transparent") and raw.get("url"):

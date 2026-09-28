@@ -28,7 +28,7 @@ from analysis import cache as analysis_cache
 from analysis.bpmkey import bpm_from_beats
 from analysis.scenes import Cancelled as ScenesCancelled
 from analysis.scenes import scene_cuts
-from jobs.download import ProgressTracker, fail_or_cancel, fetch_media, grab, unique_path
+from jobs.download import ProgressTracker, fail_or_cancel, fetch_media, grab, unique_path, youtube_wait
 from jobs.registry import Job, JobRegistry
 from jobs.toolspec import ToolSpec
 from markers import inbox
@@ -42,6 +42,7 @@ from media.probe import pick_thumbnail
 from media.ranges import ClipRange, clip_suffix
 from media.tools import tool_paths
 from security import SupportedUrl
+import ytdl
 from ytlog import YtLogger
 
 log = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ def read_meta(job: Job, url: SupportedUrl, registry: JobRegistry) -> Meta:
     tools = tool_paths()
     opts = base_options(ffmpeg=tools.ffmpeg, deno=tools.deno)
     opts["logger"] = YtLogger(job.id)
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with ytdl.session(url, opts, waiting=youtube_wait(job, registry)) as ydl:
         raw = ydl.extract_info(url.canonical, download=False, process=False)
         if raw.get("_type") in ("url", "url_transparent") and raw.get("url"):
             raw = ydl.extract_info(raw["url"], download=False, process=False)
@@ -146,7 +147,7 @@ def fetch_proxy(job: Job, url: SupportedUrl, clip: ClipRange | None, folder: Pat
         opts["download_ranges"] = download_range_func(None, [(clip.start, clip.end)])
         opts["force_keyframes_at_cuts"] = True
         opts["external_downloader_args"] = {"ffmpeg_o": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-an"]}
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with ytdl.session(url, opts, waiting=youtube_wait(job, registry)) as ydl:
         ydl.extract_info(url.canonical, download=True)
     found = [p for p in folder.glob("proxy.*") if p.suffix not in (".part", ".ytdl")]
     if not found:
@@ -407,14 +408,14 @@ def run_upscale(job: Job, spec: ToolSpec, dest: str, registry: JobRegistry, sett
         try:
             notes = upscale.upscale_video(
                 Path(src.files[0]), out_tmp, scale=spec.scale, fmt=spec.upscale_format, model=spec.model,
-                engine=spec.engine, work=work / "frames", cancel=job.cancel_event, report=report,
+                engine=spec.engine, work=work / "frames", cancel=job.cancel_event, report=report, topaz_model=spec.topaz_model,
             )
         except upscale.Cancelled as exc:
             raise DownloadCancelled("cancelled") from exc
         log.info("upscale %s: %s", job.id, notes)
         target = unique_path(dest, f"{Path(src.files[0]).stem} (upscaled {spec.scale}x)", ext)
         shutil.move(str(out_tmp), target)
-        registry.update_meta(job, detail=f"{job.detail} · {notes['size']} · {notes['engine']}")
+        registry.update_meta(job, detail=f"{job.detail} · {notes['size']} · {notes['engineLabel']}")
         _record(job, "upscale", spec.url, meta, [target], settings, analysis_cache.load(spec.url))
         registry.finish(job, [target])
         mac.notify("GRABBR", f"Upscale ready: {os.path.basename(target)}")

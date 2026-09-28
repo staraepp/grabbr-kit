@@ -49,24 +49,30 @@ uninstall.sh
 
 ## Tests
 
+**Don't batch-hit YouTube.** Bursts of requests got this Mac bot-checked once. Automated runs use TikTok (the e2e default) or local fixtures. `scripts/e2e.mjs` refuses YouTube URLs unless `E2E_ALLOW_YOUTUBE=1`: use that for one deliberate run, after a single `yt-dlp --simulate` shows the bot check is clear.
+
 ```sh
-~/.grabbr/venv/bin/python -m pytest companion -q      # Python unit tests
+~/.grabbr/venv/bin/python -m pytest companion -q      # Python tests (offline; real ncnn/torch/Topaz renders when installed)
 cd extension && pnpm typecheck && pnpm test           # tsc + vitest
-cd extension && pnpm build && node scripts/e2e.mjs grab        # real extension + real companion
-E2E_QUALITY=best E2E_FORMAT=best E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ \
-  node scripts/e2e.mjs close-panel                              # job survives closing the panel
-E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ node scripts/e2e.mjs clip   # 0:10-0:20 clip, frame-exact
-node scripts/tiktok-smoke.mjs                                   # pill + playhead on TikTok
-E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs audio  # BPM/key chips + slowed/reverb WAV at −14 LUFS
+node scripts/live-harness.mjs                         # live upscaler vs local same-/cross-origin clips (WebGPU)
+
+# real extension + real companion, against the TikTok test video by default
+cd extension && pnpm build && node scripts/e2e.mjs grab
+node scripts/e2e.mjs glass                            # refraction, goo, pill hover, reduced transparency, frame times
+node scripts/e2e.mjs melt                             # progress -> check melt in the queue
+node scripts/e2e.mjs live                             # live upscale toggled from the panel and the pill
+node scripts/e2e.mjs settings                         # YouTube cookies default off (GRABBR_CHROME_DIR=<fake> to test the warning)
+E2E_ENGINE=topaz node scripts/e2e.mjs upscale         # 2 s clip upscaled 2x (E2E_ENGINE=ncnn|torch|topaz, E2E_MODEL=detailed,
+E2E_NO_RUN=1 E2E_MODEL=detailed E2E_WHOLE=1 node scripts/e2e.mjs upscale   #   E2E_WHOLE=1, E2E_NO_RUN=1 = estimate only)
+node scripts/tiktok-smoke.mjs                         # pill + playhead on TikTok
+
+# written for longer YouTube videos (timestamps past 10 s): one deliberate run at a time
+E2E_ALLOW_YOUTUBE=1 E2E_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ node scripts/e2e.mjs clip    # 0:10-0:20, frame-exact
+E2E_ALLOW_YOUTUBE=1 E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs audio   # BPM/key + slowed/reverb WAV
+E2E_ALLOW_YOUTUBE=1 E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs tools   # clip -> Edit Pack
+
 ~/.grabbr/venv/bin/python scripts/drive_host.py analyze URL      # BPM / key / beats as JSON
-E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs tools  # clip -> Edit Pack via the Tools tab
-E2E_URL=https://www.youtube.com/watch?v=dQw4w9WgXcQ node scripts/e2e.mjs upscale  # 2 s clip upscaled 2x
-E2E_URL=https://www.tiktok.com/@scout2015/video/6718335390845095173 node scripts/e2e.mjs glass  # refraction, goo, pill hover, reduced transparency, frame times
-E2E_URL=… node scripts/e2e.mjs melt                             # progress -> check melt in the queue
-E2E_URL=… node scripts/e2e.mjs live                             # live upscale toggled from the panel
-node scripts/live-harness.mjs                                   # live upscaler vs local same-/cross-origin clips (WebGPU)
 ~/.grabbr/venv/bin/python scripts/drive_host.py stems URL --dest DIR --start 30 --end 60
-~/.grabbr/venv/bin/python scripts/drive_host.py download https://youtu.be/jNQXAC9IVRw --dest ~/Movies/test --mode audio
 ```
 
 ## Shortcuts
@@ -81,4 +87,4 @@ Chrome lets you change these at `chrome://extensions/shortcuts`:
 
 ## Privacy
 
-No telemetry, no servers, no remote code. The only network traffic is yt-dlp talking to YouTube or TikTok. Downloads run from this Mac's home connection. Don't deploy this to a VPS: YouTube blocks datacenter IPs.
+No telemetry, no servers, no remote code. The only network traffic is yt-dlp talking to YouTube or TikTok, with YouTube requests spaced 5–10 s apart. Topaz Video, when you pick it, runs with networking blocked. YouTube cookies are opt-in and off. Downloads run from this Mac's home connection. Don't deploy this to a VPS: YouTube blocks datacenter IPs.

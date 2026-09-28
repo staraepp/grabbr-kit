@@ -15,7 +15,7 @@ MANIFEST="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/f
 
 rm -f "$MANIFEST" && print "removed $MANIFEST"
 if [[ -L "$GRABBR_HOME/host" ]]; then rm "$GRABBR_HOME/host"; else rm -rf "$GRABBR_HOME/host"; fi
-rm -rf "$GRABBR_HOME/venv" "$GRABBR_HOME/tmp" "$GRABBR_HOME/bin" "$GRABBR_HOME/models" "$GRABBR_HOME/cache"
+rm -rf "$GRABBR_HOME/venv" "$GRABBR_HOME/tmp" "$GRABBR_HOME/bin" "$GRABBR_HOME/models" "$GRABBR_HOME/cache" "$GRABBR_HOME/topaz-models"
 print "removed companion code, venv, models, caches and temp files (~/GRABBR/AE-Inbox is yours and stays)"
 
 if [[ "${1:-}" == "--all" ]]; then

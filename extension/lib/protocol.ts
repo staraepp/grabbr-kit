@@ -65,8 +65,13 @@ export interface UpscaleOptions {
   format: 'mp4' | 'prores';
   /** fast = realesr-animevideov3, detailed = upscayl-standard-4x (ncnn) / RealESRGAN_x4plus (torch) */
   model: 'fast' | 'detailed';
-  /** auto = upscayl-ncnn when built, else PyTorch on MPS */
-  engine: 'auto' | 'ncnn' | 'torch';
+  /**
+   * auto = Fast on upscayl-ncnn, Detailed on PyTorch MPS (each falls back to the other).
+   * topaz = Topaz Video, opt-in only: auto never picks it.
+   */
+  engine: 'auto' | 'ncnn' | 'torch' | 'topaz';
+  /** Topaz model id (e.g. "prob-4") when engine is topaz, else null */
+  topazModel: string | null;
 }
 
 /** Options for the Tools jobs (stems, AE markers, Edit Pack). */
@@ -141,6 +146,8 @@ export type HostRequest =
   | { type: 'waveform'; url: string }
   | { type: 'library_query'; q: string; filter: LibraryFilter; offset: number }
   | { type: 'library_delete'; itemId: number }
+  | { type: 'get_settings' }
+  | { type: 'set_settings'; youtubeCookies: HostSettings['youtubeCookies'] }
   | { type: 'analyze'; url: string }
   | ({ type: 'stems' } & ToolOptions)
   | ({ type: 'markers' } & ToolOptions)
@@ -164,6 +171,29 @@ export interface TopazInfo {
   licence?: 'floating' | 'account' | 'unknown';
   models?: number;
   modelsDownloaded?: number;
+  /** always true: Topaz is only used when picked explicitly */
+  optIn?: boolean;
+  /** upscale models with weights on disk, e.g. { id: "prob-4", label: "Proteus (prob-4)" } */
+  upscalers?: { id: string; label: string }[];
+}
+
+/** Companion-side settings (~/.grabbr/settings.json). */
+export interface HostSettings {
+  /** Off by default. When on, YouTube (only) gets this Chrome profile's cookies. */
+  youtubeCookies: { enabled: boolean; profile: string | null };
+}
+
+export interface SettingsData {
+  settings: HostSettings;
+  chromeProfiles: ChromeProfile[];
+  /** why chromeProfiles is empty (e.g. macOS privacy), else null */
+  chromeProfilesProblem: string | null;
+}
+
+export interface ChromeProfile {
+  /** profile directory, e.g. "Profile 2" */
+  dir: string;
+  name: string;
 }
 
 export interface Capabilities {
@@ -240,6 +270,8 @@ export interface ResultDataMap {
   waveform: WaveformData;
   library_query: { items: LibraryItem[]; total: number; offset: number };
   library_delete: Record<string, never>;
+  get_settings: SettingsData;
+  set_settings: SettingsData;
   analyze: AnalysisData;
   stems: { jobId: string; recents: string[] };
   markers: { jobId: string; recents: string[] };

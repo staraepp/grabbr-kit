@@ -166,19 +166,21 @@ export class LiveUpscaler {
 
   private mountCanvas(): void {
     // A clipping frame over the video element's box (object-fit: cover overflows it), with the
-    // canvas at the picture's rect inside. Above the site's video layer (YouTube: z 10), below
-    // captions (z 40) and controls (z 59). Inline !important so page CSS can't restyle it.
+    // canvas at the picture's rect inside. It's appended right after the video inside the site's
+    // video layer (see content.tsx), so z-index 1 only lifts it above the <video>; captions and
+    // controls live in higher layers. Inline !important so page CSS can't restyle it.
     const important = (el: HTMLElement, styles: Record<string, string>) => {
       for (const [k, v] of Object.entries(styles)) el.style.setProperty(k, v, 'important');
     };
     const frame = document.createElement('div');
     frame.dataset.grabbrLive = '';
     frame.setAttribute('aria-hidden', 'true');
-    important(frame, { position: 'absolute', 'z-index': '11', overflow: 'hidden', 'pointer-events': 'none', margin: '0', padding: '0', border: '0' });
+    important(frame, { position: 'absolute', 'z-index': '1', overflow: 'hidden', 'pointer-events': 'none', margin: '0', padding: '0', border: '0' });
     const canvas = document.createElement('canvas');
     important(canvas, { position: 'absolute', margin: '0', padding: '0', border: '0', background: '#000' });
     frame.append(canvas);
-    this.container!.append(frame);
+    if (this.video!.parentElement === this.container) this.video!.after(frame);
+    else this.container!.append(frame);
     this.frame = frame;
     const context = canvas.getContext('webgpu');
     if (!context) return this.fail('no-webgpu');

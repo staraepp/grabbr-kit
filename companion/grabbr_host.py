@@ -82,9 +82,11 @@ class Host:
             "markers": self.on_markers,
             "edit_pack": self.on_edit_pack,
             "upscale": self.on_upscale,
+            "get_settings": self.on_get_settings,
+            "set_settings": self.on_set_settings,
         }
         # handlers that may block (network, dialogs) run on the request pool
-        self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify", "waveform", "library_query", "library_delete"}
+        self._slow = {"hello", "probe", "pick_folder", "reveal", "open_logs", "notify", "waveform", "library_query", "library_delete", "get_settings", "set_settings"}
 
     # --- wire ---
     def send(self, msg: dict[str, Any]) -> None:
@@ -139,6 +141,17 @@ class Host:
             "jobs": self.registry.snapshots(),
             "logsDir": str(paths.logs_dir()),
         }
+
+    def on_get_settings(self, _msg: dict[str, Any]) -> dict[str, Any]:
+        import usersettings
+
+        return {"settings": usersettings.load(), "chromeProfiles": usersettings.chrome_profiles(), "chromeProfilesProblem": usersettings.chrome_profiles_problem()}
+
+    def on_set_settings(self, msg: dict[str, Any]) -> dict[str, Any]:
+        import usersettings
+
+        saved = usersettings.update(msg)  # ValueError -> a plain error reply
+        return {"settings": saved, "chromeProfiles": usersettings.chrome_profiles(), "chromeProfilesProblem": usersettings.chrome_profiles_problem()}
 
     def on_probe(self, msg: dict[str, Any]) -> dict[str, Any]:
         from media.probe import probe

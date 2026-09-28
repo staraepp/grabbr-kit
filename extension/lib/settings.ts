@@ -28,7 +28,7 @@ export interface ToolPrefs {
   upscale: UpscaleOptions;
 }
 
-export const DEFAULT_UPSCALE: UpscaleOptions = { scale: 2, format: 'mp4', model: 'fast', engine: 'auto' };
+export const DEFAULT_UPSCALE: UpscaleOptions = { scale: 2, format: 'mp4', model: 'fast', engine: 'auto', topazModel: null };
 export const DEFAULT_TOOLS: ToolPrefs = { density: 'every', sceneCuts: true, source: 'clip', upscale: DEFAULT_UPSCALE };
 
 /** What ⌥⇧Y and the player pill reuse: the last grab that actually started. */

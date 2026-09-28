@@ -1,8 +1,9 @@
 """File upscaling: decode -> upscale frames in batches -> encode with the original audio.
 
 Engines:
-- ncnn:  upscayl-bin, built from source for arm64 by install.sh (default)
-- torch: Real-ESRGAN networks in plain PyTorch on MPS (fallback when upscayl-bin is missing)
+- ncnn:  upscayl-bin, built from source for arm64 by install.sh ("Auto" for Fast)
+- torch: Real-ESRGAN networks in plain PyTorch on MPS ("Auto" for Detailed: ~2x faster there)
+- topaz: Topaz Video's tvai_up, opt-in only (never "Auto"), run offline in a sandbox
 
 Frames stream through a decoder pipe and an encoder pipe, so only one batch of PNGs is ever
 on disk. Every subprocess is killable (cancel) and the work dir is removed by the caller.
@@ -25,7 +26,7 @@ from typing import IO, TYPE_CHECKING, Literal, Protocol
 import numpy as np
 
 import paths
-from media import ffprobe
+from media import ffprobe, topaz
 from media.tools import tool_paths
 
 if TYPE_CHECKING:
@@ -36,7 +37,8 @@ log = logging.getLogger(__name__)
 Scale = Literal[2, 4]
 Format = Literal["mp4", "prores"]
 Model = Literal["fast", "detailed"]
-EngineName = Literal["auto", "ncnn", "torch"]
+EngineName = Literal["auto", "ncnn", "torch", "topaz"]
+Chosen = Literal["ncnn", "torch", "topaz"]
 
 # ncnn model files per (model, native scale); "detailed" only exists at 4x (2x = 4x then area-downscale)
 NCNN_MODELS: dict[tuple[Model, int], str] = {
@@ -83,11 +85,21 @@ def torch_ready(model: Model = "fast") -> bool:
     return importlib.util.find_spec("torch") is not None and (torch_weights_dir() / TORCH_WEIGHTS[model]).is_file()
 
 
-def pick_engine(requested: EngineName, model: Model) -> Literal["ncnn", "torch"]:
-    if requested in ("auto", "ncnn") and ncnn_ready(model):
-        return "ncnn"
-    if requested in ("auto", "torch") and torch_ready(model):
-        return "torch"
+# "Auto" per model, from the measured speeds (720p -> 2x, s/frame): Fast ncnn ~0.8 vs MPS 0.45 but
+# ncnn stays the Fast default by design; Detailed ncnn 17.5 vs MPS 7.8, so MPS goes first there.
+AUTO_ORDER: dict[Model, tuple[Literal["ncnn", "torch"], ...]] = {"fast": ("ncnn", "torch"), "detailed": ("torch", "ncnn")}
+
+
+def pick_engine(requested: EngineName, model: Model) -> Chosen:
+    if requested == "topaz":  # opt-in only: never reached from "auto"
+        info = topaz.detect()
+        if info.get("usable"):
+            return "topaz"
+        raise UpscaleError(f"Topaz Video can't be used: {info.get('reason') or 'not installed'}")
+    ready = {"ncnn": ncnn_ready, "torch": torch_ready}
+    for name in AUTO_ORDER[model] if requested == "auto" else (requested,):
+        if ready[name](model):
+            return name
     raise UpscaleError("No upscaler is installed. Run ./install.sh (it builds upscayl-ncnn for arm64).")
 
 
@@ -293,7 +305,11 @@ def source_info(src: Path) -> SourceInfo:
 Report = Callable[[str, float, float | None], None]  # stage, fraction 0..1, eta seconds
 
 
-def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Model, engine: EngineName, work: Path, cancel: threading.Event, report: Report) -> dict[str, object]:
+ENGINE_LABEL: dict[Chosen, str] = {"ncnn": "upscayl-ncnn", "torch": "PyTorch MPS", "topaz": "Topaz Video"}
+
+
+def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Model, engine: EngineName, work: Path, cancel: threading.Event, report: Report,
+                  topaz_model: str | None = None) -> dict[str, object]:
     """Upscale `src` into `dst` (extension from `fmt`). Returns notes for the log."""
     ffmpeg = tool_paths().ffmpeg or "ffmpeg"
     info = source_info(src)
@@ -302,31 +318,43 @@ def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Mod
         raise UpscaleError(f"{out_w}×{out_h} is bigger than 8K. Pick 2× or a lower source quality.")
     chosen = pick_engine(engine, model)
     work.mkdir(parents=True, exist_ok=True)
-    if chosen == "ncnn":
-        name, native = ncnn_model_for(model, scale)
-        eng: Engine = NcnnEngine(upscayl_bin() or Path("upscayl-bin"), ncnn_models_dir(), name, native, scale)
+    rate = f"{info.rate.numerator}/{info.rate.denominator}"
+    eng: Engine | None
+    dec_log = (work / "decoder.log").open("w", encoding="utf-8")
+    if chosen == "topaz":
+        if not topaz_model or not any(m["id"] == topaz_model for m in topaz.detect().get("upscalers", [])):
+            raise UpscaleError("Pick a Topaz model in the Upscale card.")
+        tz_ffmpeg, tz_models = topaz.ffmpeg_path(), topaz.models_path()
+        if not tz_ffmpeg or not tz_models:
+            raise UpscaleError("Topaz Video isn't available any more.")
+        # Topaz decodes and upscales in one process (sandboxed, no network); frames arrive at output size
+        dec_cmd = topaz.upscale_command(tz_ffmpeg, src, rate=rate, model=topaz_model, scale=scale, out_w=out_w, out_h=out_h)
+        dec_env: dict[str, str] | None = topaz.env(topaz.ensure_farm(tz_models))
+        in_w, in_h, eng = out_w, out_h, None
     else:
-        eng = TorchEngine(model, scale)
+        # constant frame rate in and out (VFR phone/TikTok sources get normalized) so audio stays in sync
+        dec_cmd = [ffmpeg, "-v", "error", "-nostdin", "-i", str(src), "-map", "0:v:0", "-vf", f"fps={rate}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
+        dec_env, in_w, in_h = None, info.width, info.height
+        if chosen == "ncnn":
+            name, native = ncnn_model_for(model, scale)
+            eng = NcnnEngine(upscayl_bin() or Path("upscayl-bin"), ncnn_models_dir(), name, native, scale)
+        else:
+            eng = TorchEngine(model, scale)
     prores_hw = fmt == "prores" and has_prores_hw()
     enc_args, _ = encoder_args(fmt, prores_hw)
-    rate = f"{info.rate.numerator}/{info.rate.denominator}"
 
-    # constant frame rate in and out (VFR phone/TikTok sources get normalized) so audio stays in sync
-    dec = subprocess.Popen(
-        [ffmpeg, "-v", "error", "-nostdin", "-i", str(src), "-map", "0:v:0", "-vf", f"fps={rate}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
+    dec = subprocess.Popen(dec_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=dec_log, env=dec_env)
     enc_log = (work / "encoder.log").open("w", encoding="utf-8")
     enc = subprocess.Popen(
         [ffmpeg, "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-framerate", rate, "-i", "pipe:0",
          "-i", str(src), "-map", "0:v:0", "-map", "1:a:0?", *enc_args, "-shortest", str(dst)],
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=enc_log,
     )
-    frame_bytes = info.width * info.height * 3
-    per_batch = batch_frames(out_w, out_h)
+    frame_bytes = in_w * in_h * 3
+    per_batch = batch_frames(out_w, out_h) if eng else 4
     done = 0
     started = time.monotonic()
-    label = f"Upscaling {scale}× ({'upscayl-ncnn' if chosen == 'ncnn' else 'PyTorch MPS'})"
+    label = f"Upscaling {scale}× ({ENGINE_LABEL[chosen]}{f' {topaz_model}' if chosen == 'topaz' else ''})"
     report(label, 0.0, None)
     try:
         assert dec.stdout is not None and enc.stdin is not None
@@ -336,12 +364,12 @@ def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Mod
                 raw = _read_exact(dec.stdout, frame_bytes)
                 if raw is None or len(raw) < frame_bytes:
                     break
-                batch.append(np.frombuffer(raw, np.uint8).reshape(info.height, info.width, 3))
+                batch.append(np.frombuffer(raw, np.uint8).reshape(in_h, in_w, 3))
             if not batch:
                 break
             if cancel.is_set():
                 raise Cancelled()
-            for img in eng.run_batch(batch, work, cancel):
+            for img in eng.run_batch(batch, work, cancel) if eng else batch:
                 if img.shape[1] != out_w or img.shape[0] != out_h:
                     import cv2
 
@@ -351,6 +379,11 @@ def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Mod
             elapsed = time.monotonic() - started
             report(label, min(0.99, done / max(info.frames, done)), eta_seconds(done, max(info.frames, done), elapsed))
         enc.stdin.close()
+        if dec.wait() != 0 and not cancel.is_set():
+            dec_log.flush()
+            err = (work / "decoder.log").read_text("utf-8", errors="replace")
+            log.warning("upscale decoder failed (%s): %s", chosen, err.strip()[-600:])
+            raise UpscaleError(topaz.failure_hint(err) if chosen == "topaz" else "ffmpeg couldn't read the source video (see the job log).")
         report("Encoding", 0.995, None)
         if enc.wait() != 0:
             raise UpscaleError("ffmpeg couldn't encode the upscaled video (see the job log).")
@@ -360,7 +393,9 @@ def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Mod
                 proc.kill()
                 proc.wait()
         enc_log.close()
+        dec_log.close()
     if done == 0:
         raise UpscaleError("No frames were decoded from the source.")
-    return {"engine": chosen, "frames": done, "size": f"{out_w}x{out_h}", "rate": rate, "prores_hw": prores_hw, "seconds": round(time.monotonic() - started, 1)}
+    label_name = f"Topaz {topaz_model}" if chosen == "topaz" else ENGINE_LABEL[chosen]
+    return {"engine": chosen, "engineLabel": label_name, "frames": done, "size": f"{out_w}x{out_h}", "rate": rate, "prores_hw": prores_hw, "seconds": round(time.monotonic() - started, 1)}
 

@@ -12,6 +12,7 @@ from media import thumbs
 from media.formats import base_options
 from media.tools import tool_paths
 from security import SupportedUrl, require_supported_url
+import ytdl
 from ytlog import YtLogger
 
 log = logging.getLogger(__name__)
@@ -132,7 +133,7 @@ def probe(raw_url: object) -> dict[str, Any]:
     opts = base_options(ffmpeg=tools.ffmpeg, deno=tools.deno)
     opts["skip_download"] = True
     opts["logger"] = YtLogger("probe")
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with ytdl.session(url, opts) as ydl:
         info = ydl.sanitize_info(ydl.extract_info(url.canonical, download=False))
         if not isinstance(info, dict) or info.get("_type") == "playlist":
             raise ValueError("That link is a playlist. Open a single video.")

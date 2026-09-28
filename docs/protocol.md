@@ -31,10 +31,12 @@ Every request has a string `id`. The reply is a `result` frame that echoes that 
 | `waveform` | `url` | `{duration, peaks[1600] (0..255)}`. Downloads the smallest audio once into `~/.grabbr/cache/<platform>-<id>/` and caches the peaks. |
 | `library_query` | `q, filter (all, video, audio, clips or packs), offset` | `{items: LibraryItem[], total, offset}`. Pages of 40, newest first. `q` matches title, uploader and key, and a number also matches BPM ±2. Thumbnails are inlined (≤ 24 KB each). |
 | `library_delete` | `itemId` | `{}`. Forgets the row and never touches files. |
+| `get_settings` | – | `{settings: {youtubeCookies: {enabled, profile}}, chromeProfiles: [{dir, name}], chromeProfilesProblem (string or null)}`. Profile names only, never emails. |
+| `set_settings` | `youtubeCookies {enabled, profile}` | same as `get_settings`. `enabled: true` needs a `profile` that Chrome actually has. Saved in `~/.grabbr/settings.json`; off by default. |
 | `stems` | `ToolOptions` | `{jobId, recents}`. demucs htdemucs `--two-stems=vocals` (MPS, then CPU if that fails) → `<name> (vocals).wav` + `<name> (instrumental).wav`, 48 kHz 24-bit, not normalized so they sum back to the original. |
 | `markers` | `ToolOptions` | `{jobId, recents}`. beat_this beats/downbeats on the best audio (range-cut), plus PySceneDetect cuts on a ≤480p proxy when `sceneCuts`. Writes `<name>.markers.jsx` + `.markers.json` into `dest` and the AE Inbox (see `docs/ae-inbox.md`). |
 | `edit_pack` | `ToolOptions` | `{jobId, recents}`. `<dest>/<title> — Edit Pack/` with the clip MP4 (`video`), a WAV (−14 LUFS 48 kHz when `normalize`) and markers computed on those exact files. A half-built pack folder is removed on failure or cancel. |
-| `upscale` | `ToolOptions` (uses `upscale{scale 2 or 4, format mp4 or prores, model fast or detailed, engine auto, ncnn or torch}` and `video.quality` as the source) | `{jobId, recents}`. The steps: grab the clip or whole video as H.264, decode (CFR), upscale in batches of PNGs, then encode with the source audio. The output is `<name> (upscaled 2x).mp4` (H.264 CRF 14, AAC 320k) or `.mov` (ProRes 422: `prores_videotoolbox`, falling back to `prores_ks`, with PCM audio). Output above 8K is refused. |
+| `upscale` | `ToolOptions` (uses `upscale{scale 2 or 4, format mp4 or prores, model fast or detailed, engine auto, ncnn, torch or topaz, topazModel}` and `video.quality` as the source) | `{jobId, recents}`. The steps: grab the clip or whole video as H.264, decode (CFR), upscale in batches of PNGs, then encode with the source audio. The output is `<name> (upscaled 2x).mp4` (H.264 CRF 14, AAC 320k) or `.mov` (ProRes 422: `prores_videotoolbox`, falling back to `prores_ks`, with PCM audio). Output above 8K is refused. |
 | `analyze` | `url` | `{bpm, key ("F# minor"), altKey, confidence, beats[], downbeats[] (Phase 4), seconds}`. Runs librosa on the cached preview audio (the first 20 min at most) and caches the result per video in `analysis.json`. It runs on a single dedicated worker and back-fills BPM/key on library rows. |
 
 Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}}`. The `hint` is a one-line fix the user can act on (see `companion/jobs/errors.py`).
@@ -52,13 +54,18 @@ Failed request: `{"type":"result","id":…,"ok":false,"error":{"message","hint"}
 
 `JobSnapshot = {id, kind, title, detail, url, status (queued, running, done, error, cancelled or interrupted), stage, percent, eta, paths, error, createdAt, finishedAt}`. Jobs persist to `~/.grabbr/jobs.json` (the last 50). Jobs that were running when the host died load back as `interrupted`.
 
-`ToolOptions = {url, dest, range ({start,end} or null = whole video), title?, density (every, every2 or downbeats), sceneCuts, video{quality,format}, normalize, upscale{scale,format,model,engine}}`
+`ToolOptions = {url, dest, range ({start,end} or null = whole video), title?, density (every, every2 or downbeats), sceneCuts, video{quality,format}, normalize, upscale{scale,format,model,engine,topazModel}}`
 
 **Upscale engines**
 - `ncnn` is `~/.grabbr/bin/upscayl-bin`: upscayl-ncnn built from source by `install.sh`, `lipo -archs` = arm64, with MoltenVK linked statically.
 - `torch` is Real-ESRGAN in plain PyTorch on MPS (`media/esrgan_nets.py` plus the official `.pth` weights).
-- `auto` picks ncnn, then torch.
-- Topaz is detected and reported in `hello.capabilities.topaz` but not offered (see HANDOFF).
+- `auto`: Fast uses ncnn, then torch; Detailed uses torch (about 2× faster there), then ncnn.
+- `topaz` is **opt-in only**; `auto` never picks it. It needs `topazModel`, which must be one of `hello.capabilities.topaz.upscalers[].id` (listed from the model definitions: enhancement type, max scale ≥ 2, weights on disk). The id is also shape-checked (`[a-z0-9]+-\d+`), because it goes into a filter graph.
+  - Topaz's own ffmpeg decodes and upscales (`fps=<rate>,tvai_up=model=…:scale=…:download=0,scale=W:H`) under `sandbox-exec` with **all networking denied**. It ignores `download=0` for missing tile variants.
+  - Raw frames go into GRABBR's encoder, so the output matches the other engines.
+  - Models come from a symlink farm in `~/.grabbr/topaz-models`, with a real, writable `coreMLCache`.
+
+**YouTube cooldown:** every yt-dlp session goes through `companion/ytdl.py`. YouTube sessions start at least 5–10 s apart (random); slots are reserved, so parallel requests queue. Jobs show "YouTube cooldown · N s" and can be cancelled while waiting. TikTok isn't delayed. When `youtubeCookies` is on, `cookiesfrombrowser=("chrome", profile)` is added for YouTube only.
 
 - **Models:** demucs and beat_this weights live in `~/.grabbr/models`. `install.sh` fetches them once, via `companion/prefetch_models.py`.
 - **Offline at runtime:** the host sets `HF_HUB_OFFLINE=1`, so jobs never download anything. yt-dlp is still the only network traffic.

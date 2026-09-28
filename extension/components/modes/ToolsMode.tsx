@@ -4,16 +4,17 @@ import { isComplete, timecode, type ClipMarks } from '@/lib/clip';
 import type { Capabilities, MarkerDensity, ProbeData, UpscaleOptions } from '@/lib/protocol';
 import type { LiveStatus } from '@/lib/live/upscaler';
 import type { GrabPrefs } from '@/lib/settings';
-import { formatLongDuration, planUpscale, resolveEngine, sourceSize } from '@/lib/upscale';
-import { QuietButton, Segmented, Switch } from '../controls';
-import { CheckIcon, MarkersIcon, PackIcon, StemsIcon, UpscaleIcon } from '../icons';
+import { formatLongDuration, LONG_UPSCALE_SECONDS, planUpscale, resolveEngine, sourceSize } from '@/lib/upscale';
+import { ChipGroup, QuietButton, Segmented, Switch } from '../controls';
+import { AlertIcon, CheckIcon, MarkersIcon, PackIcon, StemsIcon, UpscaleIcon } from '../icons';
 import { LiquidGlass } from '../LiquidGlass';
 import { PRESS_SQUISH, SPRING_PRESS } from '../motion';
 import styles from './tools.module.css';
 
 export type ToolKind = 'edit_pack' | 'stems' | 'markers' | 'upscale';
 
-const ENGINE_LABEL = { ncnn: 'upscayl-ncnn', torch: 'PyTorch MPS' } as const;
+const ENGINE_LABEL = { ncnn: 'upscayl-ncnn', torch: 'PyTorch MPS' } as const satisfies Record<'ncnn' | 'torch', string>;
+
 
 const DENSITIES: readonly { value: MarkerDensity; label: string; title: string }[] = [
   { value: 'every', label: 'Every beat', title: 'A marker on every beat, bars labelled' },
@@ -216,12 +217,27 @@ function UpscaleSection({
   onRun: () => void;
 }) {
   const up = caps?.upscale;
-  const engine = resolveEngine(options, up);
+  const topaz = caps?.topaz;
+  const topazModels = topaz?.usable ? (topaz.upscalers ?? []) : [];
+  const engine = resolveEngine(options, up, topaz);
+  const onTopaz = options.engine === 'topaz';
   const bothEngines = !!up && (up.ncnn || up.ncnnDetailed) && (up.torch || up.torchDetailed);
   const best = probe?.resolutions.length ? Math.max(...probe.resolutions) : 720;
   const short = quality === 'best' ? best : Math.min(Number(quality), best);
   const plan = engine && seconds ? planUpscale(options, engine, { ...sourceSize(short, !!probe?.vertical), fps: probe?.fps ?? 30, duration: seconds }) : null;
-  const topaz = caps?.topaz;
+  const long = !!plan && !plan.tooBig && plan.seconds > LONG_UPSCALE_SECONDS;
+  const engineName = engine === 'topaz' ? `Topaz ${options.topazModel}` : engine ? ENGINE_LABEL[engine] : '';
+
+  const engines: { value: UpscaleOptions['engine']; label: string; title: string }[] = [
+    { value: 'auto', label: 'Auto', title: 'Fast on upscayl-ncnn, Detailed on PyTorch MPS' },
+    ...(bothEngines
+      ? [
+          { value: 'ncnn' as const, label: 'ncnn', title: 'upscayl-ncnn (Vulkan on Metal), built for arm64' },
+          { value: 'torch' as const, label: 'MPS', title: 'Real-ESRGAN in PyTorch on the Apple GPU' },
+        ]
+      : []),
+    ...(topazModels.length ? [{ value: 'topaz' as const, label: 'Topaz', title: 'Opt-in: Topaz Video, run offline in a no-network sandbox' }] : []),
+  ];
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="upscale-title">
@@ -235,8 +251,8 @@ function UpscaleSection({
           </h3>
           <p className="text-[11.5px] leading-snug text-ink-2">Background job · can take a while</p>
         </div>
-        <QuietButton onClick={onRun} disabled={disabled || !engine || !!plan?.tooBig} aria-busy={busy || undefined} aria-label="Queue upscale">
-          Queue
+        <QuietButton onClick={onRun} disabled={disabled || !engine || !plan || plan.tooBig} aria-busy={busy || undefined} aria-label="Queue upscale">
+          {long ? 'Queue anyway' : 'Queue'}
         </QuietButton>
       </div>
       <div className="grid grid-cols-2 gap-2">
@@ -259,41 +275,66 @@ function UpscaleSection({
           onChange={(format) => onChange({ format })}
         />
       </div>
-      <Segmented<UpscaleOptions['model']>
-        label="Upscale model"
-        value={options.model}
-        options={[
-          { value: 'fast', label: 'Fast', title: 'realesr-animevideov3: clean edges, quick' },
-          { value: 'detailed', label: 'Detailed', title: 'Real-ESRGAN x4plus class: restores texture, much slower' },
-        ]}
-        onChange={(model) => onChange({ model })}
-      />
-      {bothEngines ? (
+      {engines.length > 1 ? (
         <Segmented<UpscaleOptions['engine']>
           label="Upscale engine"
           value={options.engine}
-          options={[
-            { value: 'auto', label: 'Auto', title: 'upscayl-ncnn when built, else PyTorch' },
-            { value: 'ncnn', label: 'ncnn', title: 'upscayl-ncnn (Vulkan on Metal), built for arm64' },
-            { value: 'torch', label: 'MPS', title: 'Real-ESRGAN in PyTorch on the Apple GPU' },
-          ]}
-          onChange={(engine) => onChange({ engine })}
+          options={engines}
+          onChange={(next) => onChange(next === 'topaz' ? { engine: next, topazModel: options.topazModel ?? topazModels[0]?.id ?? null } : { engine: next })}
         />
       ) : null}
-      <p className="num text-[11.5px] leading-snug text-ink-2" aria-live="polite">
-        {!engine
-          ? 'No upscaler for this model/engine yet. Run ./install.sh.'
-          : plan?.tooBig
-            ? `${plan.width}×${plan.height} is bigger than 8K. Pick 2× or a lower quality in the Video tab.`
-            : plan
-              ? `${short}p → ${Math.min(plan.width, plan.height)}p · ${plan.frames.toLocaleString()} frames · ≈ ${formatLongDuration(plan.seconds)} on ${ENGINE_LABEL[engine]}`
-              : `${short}p → ${short * options.scale}p on ${ENGINE_LABEL[engine]}`}
+      {onTopaz ? (
+        <div className="flex flex-col gap-2">
+          <ChipGroup<string>
+            label="Topaz model"
+            value={options.topazModel ?? ''}
+            options={topazModels.map((m) => ({ value: m.id, label: m.label }))}
+            onChange={(topazModel) => onChange({ topazModel })}
+          />
+          <p className="text-[11px] leading-snug text-ink-2">Opt-in. Topaz Video runs offline in a no-network sandbox, because it ignores its own “don’t download” flag.</p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <Segmented<UpscaleOptions['model']>
+            label="Upscale model"
+            value={options.model}
+            options={[
+              { value: 'fast', label: 'Fast', title: 'realesr-animevideov3: clean edges, quick' },
+              { value: 'detailed', label: 'Detailed', title: 'Real-ESRGAN x4plus class: restores texture, much slower. Best for short clips and stills.' },
+            ]}
+            onChange={(model) => onChange({ model })}
+          />
+          <p className="text-[11px] leading-snug text-ink-2">
+            Detailed is best for short clips / stills: it takes seconds per frame.
+          </p>
+        </div>
+      )}
+      <p className={`num flex items-start gap-1.5 text-[11.5px] leading-snug ${long || plan?.tooBig ? 'text-warm-text' : 'text-ink-2'}`} aria-live="polite">
+        {long || plan?.tooBig ? (
+          <span className="mt-px flex-none">
+            <AlertIcon size={14} />
+          </span>
+        ) : null}
+        <span>
+          {!engine
+            ? onTopaz
+              ? 'Pick a Topaz model.'
+              : 'No upscaler for this model/engine yet. Run ./install.sh.'
+            : !plan
+              ? 'The time estimate appears once the video has been read.'
+              : plan.tooBig
+                ? `${plan.width}×${plan.height} is bigger than 8K. Pick 2× or a lower quality in the Video tab.`
+                : `${short}p → ${Math.min(plan.width, plan.height)}p · ${plan.frames.toLocaleString()} frames · ≈ ${formatLongDuration(plan.seconds)} on ${engineName}${
+                    long ? '. That’s over 10 minutes: try Fast, 2× or a shorter clip.' : ''
+                  }`}
+        </span>
       </p>
-      {topaz?.detected ? (
+      {topaz?.detected && !topaz.usable ? (
         <p className="text-[11px] leading-snug text-ink-2" title={topaz.reason}>
-          {topaz.app?.replace(/\.app$/, '')} {topaz.version ?? ''} found{topaz.usable ? '' : ` · off: ${topaz.reason ?? 'not verified yet'}`}
+          {topaz.app?.replace(/\.app$/, '')} {topaz.version ?? ''} found · off: {topaz.reason ?? 'not usable'}
         </p>
       ) : null}
     </section>
   );
 }
+

@@ -339,6 +339,7 @@ export function App() {
       </div>
 
       <SettingsSheet
+        bridge={bridge}
         open={settingsOpen}
         state={state}
         updating={updating}

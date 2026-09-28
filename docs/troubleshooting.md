@@ -16,7 +16,10 @@ Test the host outside Chrome: `~/.grabbr/venv/bin/python scripts/drive_host.py h
 ## Downloads fail
 
 - **Most failures are fixed by updating yt-dlp.** Use Settings → Update yt-dlp, or run `~/.grabbr/venv/bin/pip install -U "yt-dlp[default,curl-cffi]"`. The companion restarts itself after an update.
-- **"Sign in to confirm you're not a bot":** wait, then retry. GRABBR doesn't use cookies (`cookiesfrombrowser` is off by design).
+- **"Sign in to confirm you're not a bot":** YouTube has flagged this Mac's connection, usually after bursts of requests. Wait (it cleared in about 9 hours here), then retry. GRABBR already spaces YouTube requests 5–10 s apart.
+  - If it keeps happening: Settings → YouTube → **Use browser cookies for YouTube**. It's off by default.
+  - Use it only with a **throwaway Google account in a separate Chrome profile**, never your main one.
+  - macOS may ask once to let the companion read Chrome's cookie key. If Settings says it can't read Chrome's profile list, allow it under System Settings → Privacy & Security.
 - **HTTP 403:** the job retries once automatically with fresh stream URLs. If it fails again, update yt-dlp.
 - **"YouTube is forcing SABR streaming" in the log:** some formats are skipped, so you may get a lower quality than requested.
 - **TikTok "Unable to extract webpage video data":** update yt-dlp. Only single-video URLs are supported.

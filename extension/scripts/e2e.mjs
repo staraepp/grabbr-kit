@@ -8,7 +8,7 @@
 // YouTube tab like the real panel does) and drives it. Screenshots go to
 // ../docs/screens/. Downloads land in /tmp/grabbr-e2e.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -18,8 +18,15 @@ const SHOTS = resolve(import.meta.dirname, '../../docs/screens');
 const DEST = '/tmp/grabbr-e2e';
 const HOST = 'fun.staraep.grabbr';
 const REAL_MANIFEST = join(homedir(), 'Library/Application Support/Google/Chrome/NativeMessagingHosts', `${HOST}.json`);
-const VIDEO = process.env.E2E_URL ?? 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+// TikTok by default. YouTube bot-checks machines that hit it in bursts (it happened during
+// Phase 6), so automated runs never use it unless you opt in for one deliberate run.
+const VIDEO = process.env.E2E_URL ?? 'https://www.tiktok.com/@scout2015/video/6718335390845095173';
 const scenario = process.argv[2] ?? 'grab';
+if (/youtube\.com|youtu\.be/.test(VIDEO) && process.env.E2E_ALLOW_YOUTUBE !== '1') {
+  console.error('Refusing to test against YouTube. Use TikTok or local fixtures, or set E2E_ALLOW_YOUTUBE=1 for one deliberate run.');
+  process.exit(2);
+}
+const ON_YOUTUBE = /youtube\.com|youtu\.be/.test(VIDEO);
 
 mkdirSync(SHOTS, { recursive: true });
 mkdirSync(DEST, { recursive: true });
@@ -150,14 +157,19 @@ try {
   // Use YouTube's own player API so its play state stays in sync (pausing the <video> directly gets undone).
   const seekPage = (t) => yt.evaluate(async (tt) => {
     const player = document.querySelector('#movie_player');
-    const v = player.querySelector('video');
-    player.pauseVideo();
-    player.seekTo(tt, true);
+    const v = player?.querySelector('video') ?? document.querySelector('video');
+    if (player) {
+      player.pauseVideo();
+      player.seekTo(tt, true);
+    } else {
+      v.pause();
+      v.currentTime = tt;
+    }
     await new Promise((r) => setTimeout(r, 800));
     return [v.currentTime, v.paused];
   }, t);
   const markClip = async (a, b) => {
-    await yt.waitForSelector('#movie_player video', { timeout: 30000 });
+    await yt.waitForSelector(ON_YOUTUBE ? '#movie_player video' : 'video', { state: 'attached', timeout: 30000 });
     await panel.getByRole('tab', { name: 'Clip' }).click();
     await panel.waitForTimeout(1500);
     await seekPage(a);
@@ -377,6 +389,29 @@ try {
     console.log('refracting with reduced transparency:', await refracting(), 'frames:', JSON.stringify(await frameTimes()));
     await panel.screenshot({ path: join(SHOTS, 'p6-reduced-transparency.png') });
   }
+  if (scenario === 'settings') {
+    // Shows real Chrome profile names, so the screenshots stay in /tmp. Cookies end up off again.
+    await panel.getByRole('button', { name: /Companion on/ }).click();
+    const sheet = panel.getByRole('dialog', { name: 'Settings' });
+    const sw = sheet.getByRole('switch', { name: /Use browser cookies for YouTube/ });
+    await sw.waitFor();
+    console.log('cookies default:', await sw.getAttribute('aria-checked'));
+    await sheet.getByText(/Chrome profile|profile list|No Chrome profiles/).first().waitFor({ timeout: 10000 }).catch(() => {});
+    const chip = sheet.getByRole('radiogroup', { name: /Chrome profile/ }).getByRole('radio').first();
+    await sheet.screenshot({ path: '/tmp/grabbr-settings.png' });
+    if (!(await chip.count())) console.log('no profiles:', await sheet.getByText(/profile list|No Chrome profiles/).first().innerText().catch(() => '?'));
+    if (await chip.count()) {
+      await chip.click();
+      await sw.click();
+      await sheet.getByRole('note').waitFor({ timeout: 5000 });
+      console.log('warning shown:', (await sheet.getByRole('note').innerText()).slice(0, 60));
+      await sheet.screenshot({ path: '/tmp/grabbr-settings-on.png' });
+      await sw.click();
+      await sheet.getByRole('note').waitFor({ state: 'detached', timeout: 5000 });
+    }
+    const file = join(homedir(), '.grabbr/settings.json');
+    console.log('cookies after:', await sw.getAttribute('aria-checked'), existsSync(file) ? readFileSync(file, 'utf8').replace(/\s+/g, ' ') : '(no settings file: defaults, off)');
+  }
   if (scenario === 'melt') {
     // E2E_URL=<a TikTok video> works when YouTube is bot-checking this machine
     await panel.getByRole('button', { name: /^Queue/ }).first().click();
@@ -393,7 +428,7 @@ try {
     await panel.screenshot({ path: join(SHOTS, 'p6-melt-done.png') });
   }
   if (scenario === 'live') {
-    const onYouTube = VIDEO.includes('youtube.com');
+    const onYouTube = ON_YOUTUBE;
     const player = onYouTube ? '#movie_player' : 'video';
     await yt.waitForSelector(onYouTube ? '#movie_player video' : 'video', { timeout: 30000 });
     console.log('webgpu in page:', await yt.evaluate(async () => !!(navigator.gpu && (await navigator.gpu.requestAdapter()))));
@@ -413,34 +448,82 @@ try {
     await yt.bringToFront();
     await yt.waitForTimeout(500);
     await yt.locator(player).first().screenshot({ path: join(SHOTS, 'p6-live-page-on.png') });
+    const gpuErrors = [];
+    yt.on('console', (m) => m.text().includes('GRABBR live upscale') && gpuErrors.push(m.text()));
+    if (onYouTube) {
+      // stacking: our frame (z 11) must sit above the video layer and below captions + controls
+      console.log('z-order:', await yt.evaluate(() => {
+        const z = (sel) => { const el = document.querySelector(sel); return el ? `${getComputedStyle(el).zIndex}` : 'n/a'; };
+        const live = document.querySelector('[data-grabbr-live]');
+        return { liveParent: live?.parentElement?.className, afterVideo: live?.previousElementSibling?.tagName, live: z('[data-grabbr-live]'), videoLayer: z('.html5-video-container'), captions: z('.ytp-caption-window-container'), controls: z('.ytp-chrome-bottom') };
+      }));
+      await yt.keyboard.press('c').catch(() => {}); // captions on, if the video has any
+      await yt.evaluate(() => document.querySelector('#movie_player').playVideo());
+      await yt.waitForTimeout(2500);
+      const vb = await yt.locator('#movie_player').boundingBox();
+      await yt.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2);
+      await yt.mouse.move(vb.x + vb.width / 2 + 10, vb.y + vb.height - 40);
+      await yt.waitForTimeout(400);
+      await yt.locator('#movie_player').screenshot({ path: join(SHOTS, 'p6-live-youtube.png') });
+      await yt.evaluate(() => document.querySelector('#movie_player').pauseVideo());
+      console.log('while playing:', JSON.stringify(await yt.evaluate(() => {
+        const c = document.querySelector('[data-grabbr-live] canvas');
+        return { canvas: !!c, captions: !!document.querySelector('.ytp-caption-segment') };
+      })), 'gpu errors:', gpuErrors.length);
+      // the pill menu toggles the same overlay
+      const pillHost = yt.locator('grabbr-player');
+      await pillHost.getByRole('button', { name: 'More grab options' }).evaluate((b) => b.click());
+      const row = pillHost.getByRole('menuitemcheckbox', { name: /Live upscale/ });
+      await row.waitFor({ timeout: 5000 });
+      console.log('pill row before:', await row.getAttribute('aria-checked'), (await row.innerText()).replace(/\s+/g, ' '));
+      await row.evaluate((b) => b.click());
+      await yt.waitForTimeout(500);
+      console.log('pill row after off:', await row.getAttribute('aria-checked'), 'canvas:', await yt.evaluate(() => !!document.querySelector('[data-grabbr-live]')));
+      await row.evaluate((b) => b.click());
+      await pillHost.getByText(/^On · /).waitFor({ timeout: 10000 });
+      console.log('pill row back on:', await row.getAttribute('aria-checked'));
+      await yt.keyboard.press('Escape');
+    }
     await panel.bringToFront();
-    await sw.click();
     await panel.waitForTimeout(500);
+    console.log('panel before off:', await sw.getAttribute('aria-checked'), await panel.getByText(/^On · |Not available|Stopped|^Experimental/).innerText().catch(() => '?'));
+    await sw.click();
+    await panel.waitForTimeout(1000);
+    console.log('panel after off:', await sw.getAttribute('aria-checked'));
     console.log('after off, canvas left:', await yt.evaluate(() => !!document.querySelector('[data-grabbr-live]')));
   }
   if (scenario === 'upscale') {
-    await markClip(60, 62);
+    // E2E_ENGINE=topaz|torch|ncnn picks the engine in the card (default Auto); E2E_MODEL=detailed
+    const [a, b] = ON_YOUTUBE ? [60, 62] : [2, 4];
+    await markClip(a, b);
     await panel.getByRole('tab', { name: 'Tools' }).click();
     await panel.getByText(/frames · ≈/).waitFor({ timeout: 60000 });
     await panel.getByRole('heading', { name: 'Upscale' }).scrollIntoViewIfNeeded();
+    if (process.env.E2E_WHOLE) await panel.getByRole('radio', { name: 'Whole video' }).click();
+    if (process.env.E2E_MODEL === 'detailed') await panel.getByRole('radio', { name: 'Detailed' }).click();
+    const engineLabel = { topaz: 'Topaz', torch: 'MPS', ncnn: 'ncnn' }[process.env.E2E_ENGINE ?? ''];
+    if (engineLabel) await panel.getByRole('radiogroup', { name: 'Upscale engine' }).getByRole('radio', { name: engineLabel }).click();
     await panel.waitForTimeout(400);
-    await panel.screenshot({ path: join(SHOTS, 'p5-upscale.png'), fullPage: true });
-    console.log('estimate:', await panel.getByText(/frames · ≈/).innerText());
+    const shot = ['p5-upscale', process.env.E2E_ENGINE, process.env.E2E_MODEL, process.env.E2E_WHOLE && 'whole'].filter(Boolean).join('-');
+    await panel.screenshot({ path: join(SHOTS, `${shot}.png`), fullPage: true });
+    console.log('estimate:', await panel.getByText(/frames · ≈/).innerText(), '| button:', await panel.getByRole('button', { name: 'Queue upscale' }).innerText());
+    if (!process.env.E2E_NO_RUN) {
 
-    const known = (await newestJob())?.id;
-    await panel.getByRole('button', { name: 'Queue upscale' }).click();
-    const job = await waitForNewJob(known);
-    console.log('upscale job:', job.detail);
-    await waitForStatus(job.id, ['running'], 60000);
-    await new Promise((r) => setTimeout(r, 8000));
-    await panel.getByRole('button', { name: /^Queue(?! upscale)/ }).click().catch(() => {});
-    await panel.waitForTimeout(400);
-    await panel.screenshot({ path: join(SHOTS, 'p5-upscale-running.png') });
-    const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 900000);
-    console.log('upscale', finished.status, finished.detail, finished.paths.map((p) => p.split('/').pop()), finished.error);
-    if (finished.paths[0]) {
-      const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,nb_frames:format=duration', '-of', 'compact', finished.paths[0]]).toString().trim();
-      console.log('ffprobe:', out.replace(/\n/g, ' | '));
+      const known = (await newestJob())?.id;
+      await panel.getByRole('button', { name: 'Queue upscale' }).click();
+      const job = await waitForNewJob(known);
+      console.log('upscale job:', job.detail);
+      await waitForStatus(job.id, ['running'], 60000);
+      await new Promise((r) => setTimeout(r, 8000));
+      await panel.getByRole('button', { name: /^Queue(?! upscale)/ }).click().catch(() => {});
+      await panel.waitForTimeout(400);
+      await panel.screenshot({ path: join(SHOTS, 'p5-upscale-running.png') });
+      const finished = await waitForStatus(job.id, ['done', 'error', 'cancelled'], 900000);
+      console.log('upscale', finished.status, finished.detail, finished.paths.map((p) => p.split('/').pop()), finished.error);
+      if (finished.paths[0]) {
+        const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,nb_frames:format=duration', '-of', 'compact', finished.paths[0]]).toString().trim();
+        console.log('ffprobe:', out.replace(/\n/g, ' | '));
+      }
     }
   }
 } finally {

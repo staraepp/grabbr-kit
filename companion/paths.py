@@ -22,6 +22,10 @@ def jobs_file() -> Path:
     return home() / "jobs.json"
 
 
+def settings_file() -> Path:
+    return home() / "settings.json"
+
+
 def folders_file() -> Path:
     return home() / "folders.json"
 

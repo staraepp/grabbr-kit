@@ -10,7 +10,7 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
 | 2. Clip + player pill + Library | done |
 | 3. Audio tools + BPM/key | done |
 | 4. Stems + AE markers + Edit Pack | done |
-| 5. Upscale | done (Topaz: waiting for your OK, see below) |
+| 5. Upscale | done (Topaz tested: opt-in engine, see "After Phase 6") |
 | 6. Liquid glass + goo + live upscale | done |
 
 ## Phase 1: what exists
@@ -136,19 +136,18 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   | Fast | ~0.8 | 0.45 |
   | Detailed | 17.5 | 7.8 |
 
-  "Auto" stays ncnn because the blueprint says so. The panel has an engine switch (Auto / ncnn / MPS). **Consider making MPS the default for "Detailed".** Output quality matches between the two engines.
+  "Auto" picks ncnn for Fast and MPS for Detailed. This changed after Phase 6 at your request; see "After Phase 6". Output quality matches between the two engines.
 - **Tools tab Upscale section** (per the mockup)
   - 2×/4×, MP4/ProRes, Fast/Detailed, engine
   - a live estimate, e.g. "720p → 1440p · 50 frames · ≈ 40 s on upscayl-ncnn"
   - refuses output above 8K
-- **Topaz: detected, deliberately off.**
+- **Topaz** (original Phase 5 state; the test render and the engine are under "After Phase 6"):
   - Topaz Video **1.0.3**, before the 1.1.x CLI removal
   - bundled `ffmpeg` is universal (x86_64 + arm64), with `tvai_up/fi/pe/cpe/stb` filters
   - 77 model definitions, 9 with weights downloaded (`prob-4`, `nyx-3`, `apo-8`, …)
   - weights and licence live **inside the .app** (`Contents/Resources/models`)
   - **What differs from the research:** the licence is a **floating licence** (`license.lic`; log: "Login error 100 Floating license detected", heartbeats to Topaz). The refs assumed an account login via `./login`. As you asked, I stopped there. No `tvai_up` run was attempted, since it may check out a floating seat or phone home.
-  - `tvai_up` has `download=0`, which GRABBR would use so it never triggers model downloads
-  - To enable: say OK to one short test render (e.g. `prob-4`, 10 frames), then wire the engine.
+  - `tvai_up` has `download=0`, but in practice it **doesn't** stop downloads (see below)
 - **Verified**
   - through the panel: a 2 s clip upscaled 2× → 2560×1440 H.264, 50 frames, 2.000 s, AAC kept. The estimate said ≈ 40 s.
   - pytest runs real ncnn and torch round-trips, plus cancel
@@ -172,7 +171,7 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - **Button press squish:** `PRESS_SQUISH` (scaleX 1.03 / scaleY 0.94) on the primary button and Build Edit Pack.
   - **Job complete:** the progress bar drains while a drop runs ahead and swells into a "✓ Done" pill (1.3 s), then the row settles (`p6-melt-1.png`). It only plays for jobs that finish while on screen, and never with reduced motion.
 - **Live in-tab upscale (experimental, off by default)** (`lib/live/`)
-  - **Overlay:** a WebGPU canvas inside a clipping frame over the site's `<video>`. It follows `object-fit` (TikTok uses `cover`, YouTube `contain`) and sits at z 11, above YouTube's video layer and below captions and controls. It redraws on every `requestVideoFrameCallback`, and on the video's `resize` event (adaptive streams change resolution mid-play).
+  - **Overlay:** a WebGPU canvas inside a clipping frame over the site's `<video>`. It follows `object-fit` and sits *inside the site's video layer*: it's inserted right after the `<video>` in its positioned parent (YouTube: `.html5-video-container`) at z 1. So captions, controls and overlays stay above it by construction. (It was at z 11 in the player until the YouTube run showed the caption container is `z-index: auto`.) It redraws on every `requestVideoFrameCallback`, and on the video's `resize` event (adaptive streams change resolution mid-play).
   - **Shader:** the four passes of Anime4K 0.9 (the weight-free classic, not the CNN versions), all at output resolution in rgba16f:
     1. Catmull-Rom upscale (9 bilinear taps from the external texture)
     2. push, which thins lines
@@ -194,9 +193,92 @@ Updated after every phase. Read `blueprint.md` first. It wins every conflict.
   - Tools tab only subscribes to the live status, not the 10 Hz playhead.
 - Screenshots: `docs/screens/p6-*.png`. `E2E_STRIPES=1 node scripts/e2e.mjs glass` swaps the blobs for hard stripes so the rim bending is obvious.
 
+## After Phase 6: your follow-ups (2026-09-28)
+
+### Topaz test render (you OK'd it)
+
+- **Setup:** 10 frames, `prob-4`, 2×, from local fixtures made from Topaz Photo's own sample image (no YouTube). A watcher polled the process's sockets every 50 ms, and I diffed Topaz's logs, prefs and `license.lic` before and after.
+- **It phones home.** The first render opened HTTPS to `172.64.149.151:443`. That's Topaz's Cloudflare front: `topazlabs.com`, `api.`, `models.`, `auth.` and `downloads.topazlabs.com` all resolve to it.
+  - In those 1.7 s it wrote a **32.6 MB model** (`prob-v4-fgnet-fp16-384x480-2x-13-mlp.tz`, a tile size the app didn't have) into the model dir. So **`download=0` is not honoured** for missing tile variants.
+  - TLS hides whether a licence or auth call rode along. No Topaz log, prefs or licence file changed. **I can't say whether a floating seat was checked out.**
+- **It renders fully offline.**
+  - With `sandbox-exec` denying all networking, renders at 480 and 720 px worked.
+  - With the ideal variant moved away, it logged a CoreML "model not found", then fell back and still produced near-identical frames (mean difference 0.2/255 vs the proper variant).
+  - No licence check is needed per render. It may cache something; unknown.
+- **Crash found:** tvai writes a CoreML cache into `models/coreMLCache` and aborts if that isn't writable. The farm now has a real, writable `coreMLCache` instead of a symlink.
+- **Speed** (720p source, Proteus, per frame after ~2 s model load):
+
+  | Factor | s/frame |
+  |---|---|
+  | 2× | 0.1 (~5× faster than MPS Fast) |
+  | 4× | 2.9 (a heavier network) |
+
+  Quality vs bicubic: `docs/screens/topaz-test.png` (left: bicubic, middle: offline fallback, right: proper).
+
+### Topaz is now an engine: strictly opt-in
+
+**Auto never picks it.** Keep it that way until you say otherwise.
+
+- **Sandbox:** every run goes through `/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)'`. That enforces the no-network rule instead of trusting `download=0`.
+- **Models** (`topaz.upscalers()`) are read from the definitions, never hardcoded: enhancement type, `gui.maxScale ≥ 2`, weights on disk. Here that's Proteus (`prob-4`) and Themis (`thm-2`).
+  - Ids are shape-checked and must be in that list.
+  - A licence or login error in stderr → "Open Topaz Video and log in".
+- **UI:**
+  - Engine row: Auto / ncnn / MPS / **Topaz**.
+  - Picking Topaz swaps the Fast/Detailed control for model chips, plus an opt-in note.
+- **Verified:**
+  - through the panel on TikTok: 2 s clip, Topaz prob-4 2× → 1152×2048, 60 frames, 2.000 s, AAC, estimate ≈ 9 s
+  - pytest runs a real sandboxed Topaz render (skipped where Topaz isn't usable)
+- **Farm:** `~/.grabbr/topaz-models` holds symlinks, the CoreML cache, and the one 32.6 MB variant Topaz downloaded during the test. `uninstall.sh` removes it.
+
+### Upscale defaults and warnings
+
+- **Auto:** Fast → upscayl-ncnn (animevideov3); Detailed → PyTorch MPS (7.8 vs 17.5 s/frame), each falling back to the other. Same logic in `media/upscale.py` (`AUTO_ORDER`) and `lib/upscale.ts`.
+- **Estimate before start:** always shown before anything is queued. If the video hasn't been read yet, it says so, and Queue stays disabled until there's an estimate.
+- **Long jobs:** over 10 minutes, the line turns warm with a warning ("try Fast, 2× or a shorter clip") and the button becomes **Queue anyway**.
+- **Detailed** is labelled: "Detailed is best for short clips / stills: it takes seconds per frame."
+
+### YouTube
+
+- **Cooldown:** `companion/ytdl.py` is the only place yt-dlp is opened. YouTube sessions start 5–10 s apart (random, reserved slots, cancellable, and shown on jobs as "YouTube cooldown · N s"). TikTok isn't delayed.
+  - It spaces *sessions* (probe, waveform, analysis, download), not every HTTP call inside one: yt-dlp's `--sleep-requests` would add 15–30 s to every probe.
+  - Say if you want that stricter mode.
+- **Cookies: opt-in, off by default.** Settings → YouTube → "Use browser cookies for YouTube" + pick a Chrome profile.
+  - While it's on, a warning says to use a **throwaway Google account in a separate Chrome profile**.
+  - Cookies go to YouTube only (never TikTok). Stored in `~/.grabbr/settings.json`: profile *directory* only, no emails.
+  - **Correction:** in the Phase 6 summary I told you to "turn on the opt-in browser cookies in Settings". That toggle didn't exist yet; it does now.
+  - **Not verified end to end:** from this terminal, macOS blocks reading Chrome's folder (`Operation not permitted`). The Settings sheet then says so rather than "no profiles". The on/off flow and warning were tested with a fake profile list (`GRABBR_CHROME_DIR`). When Chrome launches the companion it should have access, but I haven't seen yt-dlp read real cookies.
+- **Tests never batch-hit YouTube:**
+  - `scripts/e2e.mjs` defaults to the TikTok test video and exits unless `E2E_ALLOW_YOUTUBE=1`.
+  - The live upscaler has `scripts/live-harness.mjs` (local fixtures).
+  - pytest never touches the network.
+
+### YouTube cooldown note
+
+- **What happened:** on 2026-09-28, many e2e runs over the Phase 1–6 builds got this Mac bot-checked ("Sign in to confirm you're not a bot"), for yt-dlp and for anonymous playback in the test browser. It had cleared about 9 hours later (checked with a single yt-dlp probe).
+- **Rules now:**
+  - TikTok or local fixtures for automated runs.
+  - YouTube only as one deliberate run (`E2E_ALLOW_YOUTUBE=1`), after checking with a single `yt-dlp --simulate` that the bot check is clear.
+  - The companion spaces YouTube sessions 5–10 s apart.
+  - Cookies stay off unless you turn them on with a throwaway profile.
+
+### Phase 6 live upscale: re-run on YouTube (after the bot check cleared)
+
+One deliberate run on "Me at the zoo" (240p, 4:3):
+- panel: "On · 240p → 660p (Anime4K-style, WebGPU)"; the overlay follows the video's `object-fit`
+- **fixed during this run:** the overlay now sits inside `.html5-video-container`, right after the `<video>`. The old z 11 placement would have covered captions.
+- playing: frames keep drawing, 0 GPU errors; the progress bar, controls and pill draw above it (`docs/screens/p6-live-youtube.png`)
+- pill menu: "Live upscale · On · 660p"; off removes the overlay, on brings it back
+- panel switch off: no overlay left behind
+- **not checked:** captions over the overlay. This video has no caption track. The layering guarantees it structurally, but try a captioned video once.
+
+### Also fixed
+
+- A paused video never sent a first tick to a newly opened panel, so "Live upscale in tab" showed "Waiting for the video page…". The content script now sends the current state as soon as a panel connects.
+- The alert icon in the Settings warning and the upscale warning no longer shrinks to a dot next to long text.
+
 ## Known issues / notes
 
-- **YouTube is bot-checking this machine right now** ("Sign in to confirm you're not a bot"), for yt-dlp and for anonymous playback in the Playwright browser, after many test runs. That's why the Phase 6 checks ran on TikTok and the local harness. The live upscale was never run on a YouTube video. The YouTube z-order (above z 10, below captions 40 and controls 59) comes from YouTube's CSS, not from a run. Your signed-in Chrome shouldn't be affected. If yt-dlp keeps hitting it, turn on the opt-in browser cookies in Settings.
 - **Live upscale on live action** looks punchier: Anime4K's line-thinning adds local contrast. Mean colour is unchanged (checked, within 1/255). It's tuned for line art, as the name says.
 
 - **Downbeats:** beat_this sometimes reports 2-beat bars on 4/4 songs, or drifts between 2 and 4 within a section. It's worse on low-bitrate audio, which is why markers use the best audio rather than the preview. Beats themselves are solid. If bars look halved, pick "Every beat" or "Every 2nd" density.

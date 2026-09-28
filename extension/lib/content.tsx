@@ -68,6 +68,16 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
 
   const pageUrl = () => parseSupportedUrl(location.href)?.canonical ?? null;
 
+  /**
+   * Where the live-upscale overlay goes: the video's own (positioned) parent when there is one,
+   * e.g. YouTube's `.html5-video-container`. Inside the site's video layer, everything the site
+   * draws above its video (captions, controls, overlays) stays above ours by construction.
+   */
+  const liveLayer = (v: HTMLVideoElement, fallback: HTMLElement | null): HTMLElement | null => {
+    const parent = v.parentElement;
+    return parent && getComputedStyle(parent).position !== 'static' ? parent : fallback;
+  };
+
   // Live upscale: off until asked; stays wanted across SPA navigation and re-checks each video.
   const live = new LiveUpscaler((status) => store.set({ live: status }));
   let liveWanted = false;
@@ -80,7 +90,7 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
     }
     if (liveTarget.video !== video || liveTarget.container !== container) {
       liveTarget = { video, container };
-      await live.start(video, container);
+      await live.start(video, video ? liveLayer(video, container) : null);
     }
     return live.status;
   };
@@ -240,6 +250,13 @@ export function runPlayerContentScript(ctx: ContentScriptContext, adapter: SiteA
     if (port.name !== PLAYER_PORT) return;
     ports.add(port);
     port.onDisconnect.addListener(() => ports.delete(port));
+    // the tick loop only sends changes: a paused video would leave a new panel waiting forever
+    const info = playhead();
+    try {
+      port.postMessage((info ? { type: 'tick', info } : { type: 'gone' }) satisfies PlayerPortMessage);
+    } catch {
+      ports.delete(port);
+    }
   };
   browser.runtime.onConnect.addListener(onConnect);
   let lastSent = '';

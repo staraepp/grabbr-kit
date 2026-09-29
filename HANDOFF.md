@@ -305,6 +305,22 @@ This is a visual refresh only; behaviour, protocol and a11y semantics are unchan
   - `node scripts/e2e.mjs glass` on TikTok: refracting surfaces are 2 on Video, 3 on Tools, 3 on Clip, and 0 with reduced transparency. rAF mean is 16.5 ms, p95 16.8 ms.
   - Screenshots refreshed in `docs/screens/p6-*.png`.
 
+## Sharing with a friend (2026-09-28)
+
+- `scripts/share.sh` writes `dist/grabbr-<commit>.zip` (gitignored). It uses `git archive` on HEAD, so it holds tracked files only.
+  - It leaves out prompt/ref/refs/blueprint/HANDOFF and `docs/screens`; `--with-docs` keeps them.
+  - It refuses to write the zip if a `.pem`, `.grabbr-key`, `node_modules`, `.output` or `.grabbr` path slips in.
+  - It warns if the tree is dirty.
+- `install.sh` is now the whole setup:
+  - Checks for the Command Line Tools (and opens their installer if missing).
+  - Clears the download quarantine flag if `install.sh` has one.
+  - Installs node + pnpm through brew if they aren't on PATH, and requires Node ≥ 20 on arm64.
+  - Builds the extension (`pnpm install --frozen-lockfile && pnpm build`, logged to `~/.grabbr/logs/extension-*.log`) and prints the `chrome-mv3` folder to Load unpacked.
+  - `--no-build` skips the build, for `pnpm dev`.
+- Each Mac generates its own key, so a friend gets their own extension ID. Never send a built `.output` folder: it carries your key, and their host manifest wouldn't accept it.
+- `FRIEND.md` is the friend-facing quick start: install, use, update, troubleshoot, uninstall.
+- Verified: unzipped the share zip in /tmp, set a quarantine xattr on `install.sh` and ran `zsh install.sh`. Every step passed: fresh pnpm 11 install + build, host hello. The flag was cleared, and the manifest has the key and the minimal permissions.
+
 ## Known issues / notes
 
 - **Live upscale on live action** looks punchier: Anime4K's line-thinning adds local contrast. Mean colour is unchanged (checked, within 1/255). It's tuned for line art, as the name says.

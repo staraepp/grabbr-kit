@@ -271,6 +271,6 @@ Next (first time only):
   3. Check the ID shown on the GRABBR card is  %B$EXT_ID%b
   4. Open a YouTube or TikTok video and click the GRABBR toolbar icon.
 
-After an update: run ./install.sh again, then click the reload arrow on GRABBR in chrome://extensions.
+After an update: run zsh install.sh again (from this folder), then click the reload arrow on GRABBR in chrome://extensions.
 Don't move or delete this folder: Chrome loads the extension from it.
 "

@@ -1,17 +1,19 @@
 #!/bin/zsh
 # GRABBR installer. Safe to run again at any time (idempotent).
 #
-#   ./install.sh          copy the companion into ~/.grabbr/host (normal use)
-#   ./install.sh --link   symlink ~/.grabbr/host to this repo's companion/ (development)
+#   ./install.sh             copy the companion into ~/.grabbr/host and build the extension (normal use)
+#   ./install.sh --link      symlink ~/.grabbr/host to this repo's companion/ (development)
+#   ./install.sh --no-build  skip the extension build (e.g. when you run `pnpm dev` yourself)
 #
 # What it does:
-#   1. checks this is an arm64 Mac, not running under Rosetta
-#   2. brew installs ffmpeg, deno, python@3.12 if missing, and checks they're arm64
+#   1. checks this is an arm64 Mac, not running under Rosetta, with the Command Line Tools
+#   2. brew installs ffmpeg, deno, python@3.12, node, pnpm if missing, and checks they're arm64
 #   3. creates ~/.grabbr/venv (Python 3.12) and installs the companion's packages
 #   4. installs the companion code + launcher into ~/.grabbr/host
-#   5. generates the extension signing key once (pins the extension ID)
+#   5. generates the extension signing key once (pins the extension ID; one key per Mac)
 #   6. writes Chrome's native messaging host manifest for that ID
-#   7. runs a hello round-trip through the host, like Chrome would
+#   7. builds the extension into extension/.output/chrome-mv3 (for Load unpacked)
+#   8. runs a hello round-trip through the host, like Chrome would
 set -euo pipefail
 
 REPO="${0:A:h}"
@@ -20,6 +22,8 @@ HOST_NAME="fun.staraep.grabbr"
 NM_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
 MODE="copy"
 [[ " $* " == *" --link "* ]] && MODE="link"
+BUILD=1
+[[ " $* " == *" --no-build "* ]] && BUILD=0
 
 step() { print -P "\n%F{blue}%B==>%b%f %B$*%b"; }
 ok()   { print -P "  %F{green}✓%f $*"; }
@@ -40,6 +44,16 @@ step "Checking this Mac"
 [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" == "0" ]] \
   || fail "This shell is running under Rosetta. Open a native Terminal and run again."
 ok "macOS $(sw_vers -productVersion), $(uname -m), native"
+if ! xcode-select -p >/dev/null 2>&1; then
+  xcode-select --install 2>/dev/null || true
+  fail "Xcode Command Line Tools are missing. An installer dialog just opened: finish it, then run ./install.sh again."
+fi
+ok "Command Line Tools: $(xcode-select -p)"
+# A zip that came through AirDrop/Messages/a browser is quarantined; the launcher Chrome runs must not be.
+if xattr -p com.apple.quarantine "$REPO/install.sh" >/dev/null 2>&1; then
+  xattr -dr com.apple.quarantine "$REPO" 2>/dev/null || true
+  ok "cleared the download quarantine flag on $REPO"
+fi
 
 step "Homebrew packages"
 command -v brew >/dev/null || fail "Homebrew is missing. Install it from https://brew.sh first."
@@ -56,6 +70,17 @@ PY312="$BREW/opt/python@3.12/bin/python3.12"
 require_arm64 "ffmpeg" "$BREW/bin/ffmpeg"
 require_arm64 "deno" "$BREW/bin/deno"
 require_arm64 "python3.12" "$PY312"
+# Node + pnpm build the extension; any install that's already on PATH is fine.
+for tool in node pnpm; do
+  if command -v "$tool" >/dev/null; then
+    ok "$tool $("$tool" --version) ($(command -v "$tool"))"
+  else
+    print "  installing $tool…"
+    brew install "$tool"
+  fi
+done
+require_arm64 "node" "$(command -v node)"
+(( $(node -p 'process.versions.node.split(".")[0]') >= 20 )) || fail "Node $(node --version) is too old; GRABBR needs Node 20 or newer (brew upgrade node)."
 
 step "Companion folders"
 mkdir -p "$GRABBR_HOME"/{logs,tmp,keys,bin}
@@ -135,6 +160,19 @@ cat > "$MANIFEST" <<JSON
 JSON
 "$VENV/bin/python" -m json.tool "$MANIFEST" >/dev/null || fail "manifest isn't valid JSON"
 ok "$MANIFEST"
+
+step "Extension (built for Load unpacked)"
+EXT_OUT="$REPO/extension/.output/chrome-mv3"
+if (( BUILD )); then
+  ( cd "$REPO/extension" && pnpm install --frozen-lockfile ) >"$GRABBR_HOME/logs/extension-install.log" 2>&1 \
+    || fail "pnpm install failed (log: $GRABBR_HOME/logs/extension-install.log)"
+  ( cd "$REPO/extension" && pnpm build ) >"$GRABBR_HOME/logs/extension-build.log" 2>&1 \
+    || fail "extension build failed (log: $GRABBR_HOME/logs/extension-build.log)"
+  [[ -f "$EXT_OUT/manifest.json" ]] || fail "build finished but $EXT_OUT/manifest.json is missing"
+  ok "$EXT_OUT"
+else
+  ok "skipped (--no-build)"
+fi
 
 step "Upscaler: upscayl-ncnn built from source for arm64 (no Rosetta, ever)"
 # Pinned sources. Never the 2022 realesrgan-ncnn-vulkan zip.
@@ -227,10 +265,12 @@ ok "host answered hello"
 
 print -P "\n%F{green}%BGRABBR companion installed.%b%f
 
-Next:
-  1. cd \"$REPO/extension\" && pnpm install && pnpm dev
-  2. Chrome → chrome://extensions → turn on Developer mode → Load unpacked →
-     choose \"$REPO/extension/.output/chrome-mv3-dev\"
-  3. Check the ID shown there is  %B$EXT_ID%b
+Next (first time only):
+  1. Chrome → chrome://extensions → turn on Developer mode (top right)
+  2. Load unpacked → choose  %B$EXT_OUT%b
+  3. Check the ID shown on the GRABBR card is  %B$EXT_ID%b
   4. Open a YouTube or TikTok video and click the GRABBR toolbar icon.
+
+After an update: run ./install.sh again, then click the reload arrow on GRABBR in chrome://extensions.
+Don't move or delete this folder: Chrome loads the extension from it.
 "

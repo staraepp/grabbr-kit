@@ -9,18 +9,27 @@ It is never published. Install it with **Load unpacked**. It's for Chrome only, 
 - `ref.md` + `refs/`: research notes
 - `HANDOFF.md`: current state, known issues, next steps
 - `docs/`: protocol, troubleshooting, AE inbox schema (`docs/ae-inbox.md`)
+- `FRIEND.md`: quick start for someone you share it with
 
 ## Install
 
 ```sh
-./install.sh                 # companion + venv + extension key + Chrome host manifest (idempotent)
-cd extension && pnpm install
-pnpm dev                     # or: pnpm build  (-> .output/chrome-mv3)
+./install.sh                 # companion + venv + extension key + Chrome host manifest + extension build (idempotent)
 ```
 
-Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → `extension/.output/chrome-mv3-dev` (or `chrome-mv3`). The ID must match the one `install.sh` printed. Open a YouTube or TikTok video and click the GRABBR toolbar icon.
+Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → `extension/.output/chrome-mv3`. The ID must match the one `install.sh` printed. Open a YouTube or TikTok video and click the GRABBR toolbar icon. After pulling changes, run `./install.sh` again and click reload on the GRABBR card.
+
+For development, `./install.sh --no-build` skips the build; then run `cd extension && pnpm dev` and load `extension/.output/chrome-mv3-dev` instead.
 
 `./install.sh --link` symlinks `~/.grabbr/host` to `companion/` for development, so edits apply the next time the host starts. The default mode copies the code.
+
+## Sharing it with a friend
+
+```sh
+scripts/share.sh             # -> dist/grabbr-<commit>.zip
+```
+
+The zip is built from the last commit with `git archive`, so it only holds tracked files: no keys, `node_modules`, build output or anything from `~/.grabbr`. It also leaves out the planning docs and screenshots (`--with-docs` keeps them). Your friend unzips it, follows `FRIEND.md`, and `install.sh` gives their Mac its own key and extension ID.
 
 ## Layout
 

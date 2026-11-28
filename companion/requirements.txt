@@ -1,4 +1,4 @@
-# GRABBR companion (Python 3.12, arm64). install.sh installs this into ~/.grabbr/venv.
+# GRABBR companion (Python 3.12; Apple Silicon macOS or Windows x64).
 yt-dlp[default,curl-cffi]>=2026.8.19
 numpy>=2.1
 # Phase 3: audio tools + analysis (all ship arm64 wheels for cp312; install.sh lipo-checks them)

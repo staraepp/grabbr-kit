@@ -39,7 +39,7 @@ require_arm64() {
 }
 
 step "Checking this Mac"
-[[ "$(uname -s)" == "Darwin" ]] || fail "GRABBR's companion is macOS-only."
+[[ "$(uname -s)" == "Darwin" ]] || fail "Use install.cmd on Windows; install.sh requires macOS."
 [[ "$(uname -m)" == "arm64" ]] || fail "Apple Silicon (arm64) required."
 [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" == "0" ]] \
   || fail "This shell is running under Rosetta. Open a native Terminal and run again."

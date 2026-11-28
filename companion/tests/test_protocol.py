@@ -38,3 +38,13 @@ def test_outgoing_cap_is_enforced():
 def test_non_object_frame_rejected():
     with pytest.raises(ValueError):
         read_frame(io.BytesIO(struct.pack("=I", 2) + b"[]"))
+
+
+def test_live_pipe_reads_use_single_raw_read():
+    class LivePipe(io.BytesIO):
+        def read(self, n=-1):
+            raise AssertionError('Buffered read would wait for more pipe input')
+        def read1(self, n=-1):
+            return super().read(n)
+    msg = {'id': '1', 'type': 'hello'}
+    assert read_frame(LivePipe(encode_frame(msg))) == msg

@@ -42,11 +42,19 @@ def send(proc: subprocess.Popen[bytes], msg: dict) -> None:
 
 def read(proc: subprocess.Popen[bytes]) -> dict | None:
     assert proc.stdout
-    head = proc.stdout.read(4)
+    def exact(n: int) -> bytes:
+        out = bytearray()
+        while len(out) < n:
+            chunk = proc.stdout.read1(n - len(out))
+            if not chunk:
+                break
+            out.extend(chunk)
+        return bytes(out)
+    head = exact(4)
     if len(head) < 4:
         return None
     (n,) = struct.unpack("=I", head)
-    return json.loads(proc.stdout.read(n))
+    return json.loads(exact(n))
 
 
 def short(msg: dict) -> str:

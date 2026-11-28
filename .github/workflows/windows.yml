@@ -32,3 +32,14 @@ jobs:
           npx --yes pnpm@10.11.0 typecheck
           npx --yes pnpm@10.11.0 test
           npx --yes pnpm@10.11.0 build
+  dependencies:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install complete Windows companion dependencies
+        run: python -m pip install -r companion/requirements.txt
+      - name: Import media and ML packages
+        run: python -c "import yt_dlp, numpy, librosa, pedalboard, soundfile, demucs, beat_this, scenedetect, cv2, torch; print('Windows dependencies imported successfully')"

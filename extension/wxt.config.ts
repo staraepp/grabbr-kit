@@ -11,7 +11,7 @@ const KEY_FILE = resolve(HERE, '.grabbr-key');
 /** Public half of the key install.sh generated: it pins the extension ID the native host trusts. */
 function manifestKey(): string {
   if (!existsSync(KEY_FILE)) {
-    throw new Error(`Missing ${KEY_FILE}. Run ./install.sh from ${REPO} first; it creates the extension key.`);
+    throw new Error(`Missing ${KEY_FILE}. Run install.cmd (Windows) or ./install.sh (Mac) from ${REPO} first; it creates the extension key.`);
   }
   return readFileSync(KEY_FILE, 'utf8').trim();
 }

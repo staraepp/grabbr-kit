@@ -1,6 +1,20 @@
+# Windows quick start
+
+On Windows 10/11 **x64**, unzip the project to a permanent folder and double-click **install.cmd**. Allow the dependency installers to finish. The installer uses WinGet (App Installer), Python 3.12, Node.js LTS, FFmpeg and Deno. The first installation downloads Python packages and models and can take a while; allow several GB of free space.
+
+Then open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `extension/.output/chrome-mv3` inside this folder. Keep the folder in place. After updates, run `install.cmd` again and reload GRABBR in Chrome.
+
+The companion and private key stay in `%USERPROFILE%\.grabbr`. Each computer gets its own extension ID. Never share that directory or the built extension. To uninstall, run `uninstall.cmd`; `uninstall.cmd -All` also removes the local library, settings, models and key. Downloaded media stays in your chosen folders.
+
+Windows supports downloads, audio tools, clips, library, folder selection, markers and CPU-based ML tools. Real-ESRGAN uses PyTorch on CPU (slow), or CUDA when a compatible CUDA-enabled PyTorch installation is available. Windows setup does not install the optional ncnn or Topaz engines. YouTube cookie access may be blocked by Chrome's encryption; cookies remain off by default.
+
+Advanced setup: `install.cmd -NoModels` skips model downloads; `install.cmd -NoBuild` skips building the extension. Rerun without those flags for the complete setup.
+
+---
+
 # GRABBR: quick start
 
-GRABBR is a Chrome side panel for the YouTube or TikTok video you're watching. It saves the video, the audio (MP3/WAV/M4A, with slowed + reverb), clips, stems and After Effects markers, and it can upscale. Everything runs on your own Mac: there are no accounts, no servers and no tracking.
+GRABBR is a Chrome side panel for the YouTube or TikTok video you're watching. It saves the video, the audio (MP3/WAV/M4A, with slowed + reverb), clips, stems and After Effects markers, and it can upscale. Everything runs on your own computer: there are no accounts, no servers and no tracking.
 
 ## You need
 

@@ -13,7 +13,7 @@ import styles from './tools.module.css';
 
 export type ToolKind = 'edit_pack' | 'stems' | 'markers' | 'upscale';
 
-const ENGINE_LABEL = { ncnn: 'upscayl-ncnn', torch: 'PyTorch MPS' } as const satisfies Record<'ncnn' | 'torch', string>;
+const ENGINE_LABEL = { ncnn: 'upscayl-ncnn', torch: 'PyTorch' } as const satisfies Record<'ncnn' | 'torch', string>;
 
 
 const DENSITIES: readonly { value: MarkerDensity; label: string; title: string }[] = [
@@ -104,7 +104,7 @@ export function ToolsMode({
         <ToolRow
           icon={<StemsIcon size={17} />}
           title="Stems"
-          sub={stemsReady ? 'Vocals + instrumental · runs on your Mac' : 'Needs the stem model. Run ./install.sh again.'}
+          sub={stemsReady ? 'Vocals + instrumental · runs on your computer' : 'Needs the stem model. Run the installer again.'}
           action={
             <QuietButton onClick={() => onRun('stems')} disabled={disabled || busy !== null || !stemsReady} aria-busy={busy === 'stems' || undefined} aria-label="Split stems">
               Split
@@ -126,12 +126,12 @@ export function ToolsMode({
         <Segmented label="Marker density" value={t.density} options={DENSITIES} onChange={(density) => setTools({ density })} />
         <Switch
           label="Scene-cut markers too"
-          description={scenesReady ? 'CUT markers where the shot changes' : 'Needs PySceneDetect. Run ./install.sh again.'}
+          description={scenesReady ? 'CUT markers where the shot changes' : 'Needs PySceneDetect. Run the installer again.'}
           checked={t.sceneCuts && scenesReady}
           disabled={!scenesReady}
           onChange={(sceneCuts) => setTools({ sceneCuts })}
         />
-        {caps?.downbeats === false ? <p className="text-[11.5px] text-warm-text">Downbeats are guessed (every 4th beat) until install.sh adds beat_this.</p> : null}
+        {caps?.downbeats === false ? <p className="text-[11.5px] text-warm-text">Downbeats are guessed (every 4th beat) until the installer adds beat_this.</p> : null}
         <div className={styles.divider} />
         <UpscaleSection
           options={t.upscale}
@@ -229,11 +229,11 @@ function UpscaleSection({
   const engineName = engine === 'topaz' ? `Topaz ${options.topazModel}` : engine ? ENGINE_LABEL[engine] : '';
 
   const engines: { value: UpscaleOptions['engine']; label: string; title: string }[] = [
-    { value: 'auto', label: 'Auto', title: 'Fast on upscayl-ncnn, Detailed on PyTorch MPS' },
+    { value: 'auto', label: 'Auto', title: 'Fast on upscayl-ncnn, Detailed on PyTorch' },
     ...(bothEngines
       ? [
           { value: 'ncnn' as const, label: 'ncnn', title: 'upscayl-ncnn (Vulkan on Metal), built for arm64' },
-          { value: 'torch' as const, label: 'MPS', title: 'Real-ESRGAN in PyTorch on the Apple GPU' },
+          { value: 'torch' as const, label: 'PyTorch', title: 'Real-ESRGAN on the available GPU or CPU' },
         ]
       : []),
     ...(topazModels.length ? [{ value: 'topaz' as const, label: 'Topaz', title: 'Opt-in: Topaz Video, run offline in a no-network sandbox' }] : []),
@@ -319,7 +319,7 @@ function UpscaleSection({
           {!engine
             ? onTopaz
               ? 'Pick a Topaz model.'
-              : 'No upscaler for this model/engine yet. Run ./install.sh.'
+              : 'No upscaler for this model/engine yet. Run the installer again.'
             : !plan
               ? 'The time estimate appears once the video has been read.'
               : plan.tooBig

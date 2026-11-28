@@ -165,7 +165,7 @@ function JobRow({ job, onCancel, onReveal }: { job: JobSnapshot; onCancel: (id: 
           <CloseIcon size={16} />
         </GhostRound>
       ) : job.status === 'done' && job.paths[0] ? (
-        <QuietButton onClick={() => onReveal(job.paths[0]!)} aria-label={`Reveal ${name} in Finder`}>
+        <QuietButton onClick={() => onReveal(job.paths[0]!)} aria-label={`Reveal ${name} in folder`}>
           Reveal
           <RevealIcon size={14} />
         </QuietButton>

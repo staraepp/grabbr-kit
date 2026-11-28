@@ -1,6 +1,9 @@
 # GRABBR
 
-A personal, local-only Chrome side-panel extension that grabs video and audio from the YouTube or TikTok tab you're watching and turns it into edit-ready material. All the heavy work runs in a Python companion on this Mac, connected through Chrome native messaging.
+**Windows 10/11 x64:** double-click `install.cmd`, then load `extension/.output/chrome-mv3` in Chrome's Developer mode. See [FRIEND.md](FRIEND.md) for setup, updates, Windows feature limits and uninstall instructions. Windows native messaging uses per-user registry registration and binary stdio as required by [Chrome's documentation](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
+
+
+A personal, local-only Chrome side-panel extension that grabs video and audio from the YouTube or TikTok tab you're watching and turns it into edit-ready material. All the heavy work runs in a Python companion on this computer, connected through Chrome native messaging.
 
 It is never published. Install it with **Load unpacked**. It's for Chrome only, on Apple Silicon only, with no Rosetta.
 

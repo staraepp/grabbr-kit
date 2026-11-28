@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 HOME = Path(os.environ.get("GRABBR_HOME", "~/.grabbr")).expanduser()
-WRAPPER = HOME / "host" / "grabbr-host.sh"
+WRAPPER = HOME / "host" / ("grabbr-host.cmd" if os.name == "nt" else "grabbr-host.sh")
 
 
 def send(proc: subprocess.Popen[bytes], msg: dict) -> None:

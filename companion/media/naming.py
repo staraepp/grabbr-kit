@@ -42,6 +42,9 @@ def sanitize_component(text: object) -> str:
     cleaned = _SPACES.sub(" ", "".join(out)).strip()
     # no hidden files, nothing that looks like a CLI flag, no trailing dots
     cleaned = cleaned.lstrip(".-  ").rstrip(". ")
+    # Windows device names are reserved even when followed by an extension.
+    if re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", cleaned.split(".")[0]):
+        cleaned = "_" + cleaned
     return cleaned
 
 

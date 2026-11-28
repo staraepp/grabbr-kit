@@ -303,7 +303,7 @@ def run_stems(job: Job, url: SupportedUrl, dest: str, clip: ClipRange | None, re
 
         out = work / "sep" / "out"
         code, err = 1, ""
-        for device in ("mps", "cpu"):
+        for device in (("cpu",) if os.name == "nt" else ("mps", "cpu")):
             code, err = run_demucs(src, out, job, _span(registry, job, f"Splitting stems ({device.upper()})", 20.0, 92.0), device)
             if code == 0:
                 break

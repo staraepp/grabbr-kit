@@ -28,7 +28,7 @@ class DestNotAllowed(ValueError):
 def normalize_folder(raw: str) -> str:
     """osascript returns '/Users/me/Movies/' (trailing slash); store '/Users/me/Movies'."""
     p = os.path.realpath(os.path.expanduser(raw.strip()))
-    return p.rstrip("/") or "/"
+    return os.path.normcase(os.path.normpath(p))
 
 
 def _load() -> list[str]:

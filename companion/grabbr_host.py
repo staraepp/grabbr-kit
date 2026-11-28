@@ -14,6 +14,12 @@ from __future__ import annotations
 import os
 import sys
 
+if sys.platform == "win32":
+    import msvcrt
+
+    msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+    msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+
 _PROTO_IN = sys.stdin.buffer
 _PROTO_OUT = sys.stdout.buffer
 sys.stdout = sys.stderr  # a stray print() can no longer corrupt the protocol

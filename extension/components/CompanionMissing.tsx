@@ -5,15 +5,16 @@ import { QuietButton } from './controls';
 import { CopyIcon, PlugIcon, RefreshIcon } from './icons';
 import { LiquidGlass } from './LiquidGlass';
 
-const HOST_LOG = '~/.grabbr/logs/host.log';
+const WINDOWS = navigator.userAgent.includes('Windows');
+const HOST_LOG = WINDOWS ? '%USERPROFILE%\\.grabbr\\logs\\host.log' : '~/.grabbr/logs/host.log';
 
 function explain(status: HostStatus): { title: string; body: string; command: string | null } {
-  const install = `cd "${__GRABBR_REPO__}" && ./install.sh`;
+  const install = WINDOWS ? `cd /d "${__GRABBR_REPO__}" && install.cmd` : `cd "${__GRABBR_REPO__}" && ./install.sh`;
   switch (status.kind) {
     case 'missing':
       return {
         title: 'The GRABBR companion isn’t installed',
-        body: 'GRABBR does its downloading with a small helper on your Mac. Run the installer in Terminal, then press Try again.',
+        body: 'GRABBR does its downloading with a small helper on your computer. Run the installer, then press Try again.',
         command: install,
       };
     case 'forbidden':

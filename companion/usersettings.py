@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import Any, TypedDict
@@ -34,7 +35,11 @@ DEFAULTS: Settings = {"youtubeCookies": {"enabled": False, "profile": None}}
 
 def chrome_dir() -> Path:
     override = os.environ.get("GRABBR_CHROME_DIR")  # tests
-    return Path(override) if override else Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Google" / "Chrome" / "User Data"
+    return Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
 
 
 def chrome_profiles_problem() -> str | None:
@@ -42,7 +47,7 @@ def chrome_profiles_problem() -> str | None:
     try:
         (chrome_dir() / "Local State").read_bytes()
     except PermissionError:
-        return "macOS didn't let the companion read Chrome's profile list (Privacy & Security)."
+        return "The operating system denied access to Chrome's profile list."
     except OSError:
         return "Chrome's profile list wasn't found."
     return None

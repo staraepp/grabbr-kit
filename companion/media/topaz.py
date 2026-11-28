@@ -164,6 +164,9 @@ def models_path() -> Path | None:
 
 @functools.cache
 def detect() -> dict[str, Any]:
+    if os.name == "nt":
+        return {"detected": False, "usable": False, "app": None,
+                "reason": "Topaz integration requires the macOS network sandbox."}
     for app in APPS:
         ffmpeg = app / "Contents" / "MacOS" / "ffmpeg"
         if not ffmpeg.is_file():

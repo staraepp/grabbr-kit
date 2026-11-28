@@ -175,8 +175,8 @@ export function LibraryView({ bridge, onBack, onReexport, connected }: { bridge:
                       <button
                         type="button"
                         className={styles.reveal}
-                        aria-label={`Reveal ${item.title} in Finder`}
-                        title="Reveal in Finder"
+                        aria-label={`Reveal ${item.title} in folder`}
+                        title="Reveal in folder"
                         disabled={missing}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -209,7 +209,7 @@ export function LibraryView({ bridge, onBack, onReexport, connected }: { bridge:
             <path d="M8 20h8" />
             <path d="M12 16v4" />
           </svg>
-          History is stored on your Mac only
+          History is stored on your computer only
         </span>
         <QuietButton
           onClick={() => selectedItem && onReexport(selectedItem)}

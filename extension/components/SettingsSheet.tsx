@@ -98,7 +98,7 @@ function YoutubeCookies({ bridge, open, connected }: { bridge: Bridge; open: boo
             </span>
             <p>
               Use a <strong>throwaway Google account</strong> in a <strong>separate Chrome profile</strong>, never your main one. YouTube can flag or limit
-              accounts used with download tools. The cookies stay on this Mac and are sent to YouTube only (never TikTok). macOS may ask once to let the
+              accounts used with download tools. The cookies stay on this computer and are sent to YouTube only (never TikTok). Your operating system may ask to let the
               companion read Chrome’s cookie key.
             </p>
           </div>
@@ -195,8 +195,8 @@ export function SettingsSheet({
       <section className="mt-4">
         <h3 className="micro-label">Privacy</h3>
         <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2">
-          Everything runs on this Mac. No analytics, no servers. The only network traffic is yt-dlp talking to YouTube or TikTok, and YouTube requests are
-          spaced 5–10 s apart so this Mac never hammers it. Topaz Video, if you pick it, runs with networking blocked.
+          Everything runs on this computer. No analytics, no servers. The only network traffic is yt-dlp talking to YouTube or TikTok, and YouTube requests are
+          spaced 5–10 s apart so this computer never hammers it. Topaz Video, if you pick it, runs with networking blocked.
         </p>
       </section>
     </dialog>

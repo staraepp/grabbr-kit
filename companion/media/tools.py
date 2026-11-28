@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import json
 import os
 import platform
 import shutil
@@ -21,6 +22,14 @@ class ToolPaths:
 
 
 def _which(name: str) -> str | None:
+    if sys.platform == "win32":
+        import paths
+        try:
+            saved = json.loads((paths.home() / "tools.json").read_text("utf-8")).get(name)
+            if isinstance(saved, str) and os.path.isfile(saved):
+                return saved
+        except (OSError, ValueError, AttributeError):
+            pass
     found = shutil.which(name)
     if found:
         return found

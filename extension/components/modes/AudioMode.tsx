@@ -95,7 +95,7 @@ export function AudioMode({
           format={(v) => `${Math.round(v * 100)}%`}
           onChange={(v) => set({ reverb: clampNumber(v, 0, 1, 0.01) })}
         />
-        {!reverbAvailable ? <p className="-mt-1 px-1 text-[11.5px] text-warm-text">Reverb needs pedalboard. Run ./install.sh again.</p> : null}
+        {!reverbAvailable ? <p className="-mt-1 px-1 text-[11.5px] text-warm-text">Reverb needs pedalboard. Run the installer again.</p> : null}
         <Switch
           label="Pitch lock"
           description={

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import os
 import shutil
 import subprocess
 import threading
@@ -60,7 +61,7 @@ class UpscaleError(RuntimeError):
 
 
 def upscayl_bin() -> Path | None:
-    p = paths.home() / "bin" / "upscayl-bin"
+    p = paths.home() / "bin" / ("upscayl-bin.exe" if os.name == "nt" else "upscayl-bin")
     return p if p.is_file() else None
 
 
@@ -100,7 +101,7 @@ def pick_engine(requested: EngineName, model: Model) -> Chosen:
     for name in AUTO_ORDER[model] if requested == "auto" else (requested,):
         if ready[name](model):
             return name
-    raise UpscaleError("No upscaler is installed. Run ./install.sh (it builds upscayl-ncnn for arm64).")
+    raise UpscaleError("No upscaler is installed. Run the GRABBR installer again.")
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -207,11 +208,12 @@ class TorchEngine:
 
         from media import esrgan_nets
 
-        if not torch.backends.mps.is_available():
-            raise UpscaleError("PyTorch can't see the Apple GPU (MPS) on this Mac.")
         self.torch = torch
-        self.device = torch.device("mps")
-        self.net = esrgan_nets.load(model, torch_weights_dir() / TORCH_WEIGHTS[model]).to(self.device).eval().half()
+        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        self.device = torch.device(device)
+        self.half = device != "cpu"
+        self.net = esrgan_nets.load(model, torch_weights_dir() / TORCH_WEIGHTS[model]).to(self.device).eval()
+        self.net = self.net.half() if self.half else self.net.float()
         self.native = 4
         self.out_scale = out_scale
 
@@ -240,7 +242,8 @@ class TorchEngine:
                 if cancel.is_set():
                     raise Cancelled()
                 rgb = frame[:, :, ::-1].astype(np.float32) / 255.0
-                x = torch.from_numpy(np.ascontiguousarray(rgb.transpose(2, 0, 1)))[None].to(self.device).half()
+                x = torch.from_numpy(np.ascontiguousarray(rgb.transpose(2, 0, 1)))[None].to(self.device)
+                x = x.half() if self.half else x.float()
                 y = self._tile(x).clamp_(0, 1)
                 img = (y[0].float().cpu().numpy().transpose(1, 2, 0)[:, :, ::-1] * 255.0).round().astype(np.uint8)
                 if self.out_scale != self.native:
@@ -305,7 +308,7 @@ def source_info(src: Path) -> SourceInfo:
 Report = Callable[[str, float, float | None], None]  # stage, fraction 0..1, eta seconds
 
 
-ENGINE_LABEL: dict[Chosen, str] = {"ncnn": "upscayl-ncnn", "torch": "PyTorch MPS", "topaz": "Topaz Video"}
+ENGINE_LABEL: dict[Chosen, str] = {"ncnn": "upscayl-ncnn", "torch": "PyTorch", "topaz": "Topaz Video"}
 
 
 def upscale_video(src: Path, dst: Path, *, scale: Scale, fmt: Format, model: Model, engine: EngineName, work: Path, cancel: threading.Event, report: Report,

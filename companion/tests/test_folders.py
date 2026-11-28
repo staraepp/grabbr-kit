@@ -1,10 +1,12 @@
+import os
+
 import pytest
 
 import folders
 
 
 def test_trailing_slash_normalized(tmp_path):
-    assert folders.normalize_folder(f"{tmp_path}/") == str(tmp_path.resolve())
+    assert folders.normalize_folder(f"{tmp_path}/") == os.path.normcase(str(tmp_path.resolve()))
 
 
 def test_only_picked_folders_are_allowed(tmp_path):
@@ -13,7 +15,7 @@ def test_only_picked_folders_are_allowed(tmp_path):
     picked.mkdir()
     other.mkdir()
     folders.remember(f"{picked}/")
-    assert folders.require_allowed_dest(str(picked)) == str(picked.resolve())
+    assert folders.require_allowed_dest(str(picked)) == os.path.normcase(str(picked.resolve()))
     with pytest.raises(folders.DestNotAllowed):
         folders.require_allowed_dest(str(other))
     with pytest.raises(folders.DestNotAllowed):
@@ -40,7 +42,7 @@ def test_recents_most_recent_first_capped_and_existing(tmp_path):
         folders.remember(str(d))
     folders.remember(str(dirs[2]))  # bump
     recents = folders.recents()
-    assert recents[0] == str(dirs[2].resolve())
+    assert recents[0] == os.path.normcase(str(dirs[2].resolve()))
     assert len(recents) == folders.RECENTS_SHOWN
     dirs[7].rmdir()
-    assert str(dirs[7].resolve()) not in folders.recents()
+    assert os.path.normcase(str(dirs[7].resolve())) not in folders.recents()

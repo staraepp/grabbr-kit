@@ -318,6 +318,16 @@ class Host:
 def main() -> None:
     _setup_logging()
     mlenv.configure()
+    if sys.platform == "win32":
+        # OpenBLAS/libgfortran DLL initialization can inspect stdin and deadlock
+        # when another thread is already reading the native-messaging pipe.
+        # Load numerical runtimes before starting the read loop (numpy#24290).
+        import importlib
+        for module in ("numpy", "scipy.linalg", "torch", "cv2", "soundfile", "pedalboard"):
+            try:
+                importlib.import_module(module)
+            except ImportError:
+                log.warning("optional runtime %s is unavailable", module, exc_info=True)
     Host().serve()
 
 

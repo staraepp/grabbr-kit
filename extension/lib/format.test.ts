@@ -89,3 +89,10 @@ describe('shortError', () => {
     expect(shortError('x'.repeat(200))).toHaveLength(120);
   });
 });
+
+
+it('displays Windows paths without exposing the whole folder hierarchy', () => {
+  expect(folderLabel('C:\\Users\\Friend\\Videos\\Edits')).toBe('Videos/Edits');
+  expect(fileName('C:\\Videos\\clip.mp4')).toBe('clip.mp4');
+  expect(homeFromLogsDir('C:\\Users\\Friend\\.grabbr\\logs')).toBe('C:/Users/Friend');
+});

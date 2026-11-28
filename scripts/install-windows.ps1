@@ -23,7 +23,15 @@ function Require-Tool($Command, $Package) {
 }
 Refresh-Path
 Require-Tool node.exe OpenJS.NodeJS.LTS
+$nodeVersion = (& node.exe --version).Trim().TrimStart('v')
+if (([version]$nodeVersion).Major -lt 20) { throw 'Update Node.js to version 20 or newer, then rerun install.cmd.' }
 Require-Tool py.exe Python.Python.3.12
+& py.exe -3.12 -c 'import sys; assert sys.maxsize > 2**32' 2>$null
+if ($LASTEXITCODE -ne 0) {
+    & winget install --id Python.Python.3.12 --exact --accept-package-agreements --accept-source-agreements
+    if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 x64 installation failed.' }
+    Refresh-Path
+}
 Require-Tool ffmpeg.exe Gyan.FFmpeg
 Require-Tool deno.exe DenoLand.Deno
 & py.exe -3.12 -c 'import sys; assert sys.maxsize > 2**32'

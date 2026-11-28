@@ -232,7 +232,7 @@ function UpscaleSection({
     { value: 'auto', label: 'Auto', title: 'Fast on upscayl-ncnn, Detailed on PyTorch' },
     ...(bothEngines
       ? [
-          { value: 'ncnn' as const, label: 'ncnn', title: 'upscayl-ncnn (Vulkan on Metal), built for arm64' },
+          { value: 'ncnn' as const, label: 'ncnn', title: 'upscayl-ncnn (Vulkan), when installed' },
           { value: 'torch' as const, label: 'PyTorch', title: 'Real-ESRGAN on the available GPU or CPU' },
         ]
       : []),

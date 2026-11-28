@@ -19,8 +19,8 @@ export function formatEta(seconds: number | null | undefined): string | null {
 
 /** "/Users/me/Movies/AE/Edit-04" -> "AE/Edit-04": at most the last two folder names, relative to home. */
 export function folderLabel(path: string, home?: string): string {
-  const trimmed = path.replace(/\/+$/, '');
-  const homeDir = home?.replace(/\/+$/, '');
+  const trimmed = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  const homeDir = home?.replace(/\\/g, '/').replace(/\/+$/, '');
   if (homeDir && trimmed === homeDir) return '~';
   const rel = homeDir && trimmed.startsWith(`${homeDir}/`) ? trimmed.slice(homeDir.length + 1) : trimmed;
   const parts = rel.split('/').filter(Boolean);
@@ -30,11 +30,11 @@ export function folderLabel(path: string, home?: string): string {
 
 /** ~/.grabbr/logs -> the user's home folder (the companion reports its logs path in hello). */
 export function homeFromLogsDir(logsDir: string | undefined): string | undefined {
-  return logsDir?.replace(/\/\.grabbr\/logs\/?$/, '');
+  return logsDir?.replace(/\\/g, '/').replace(/\/\.grabbr\/logs\/?$/, '');
 }
 
 export function fileName(path: string): string {
-  return path.split('/').pop() ?? path;
+  return path.split(/[\\/]/).pop() ?? path;
 }
 
 /** Tab titles carry the site name; strip it for display while probing. */

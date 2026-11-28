@@ -87,7 +87,14 @@ def test_windows_real_host_hello(tmp_path, monkeypatch):
         proc.stdin.write(encode_frame({'id': 'windows-test', 'type': 'hello'}))
         proc.stdin.flush()
         threading.Thread(target=receive, daemon=True).start()
-        reply = replies.get(timeout=45)
+        try:
+            reply = replies.get(timeout=45)
+        except queue.Empty:
+            log = root / 'logs' / 'host.log'
+            print(log.read_text('utf-8') if log.exists() else 'No host log created')
+            proc.kill()
+            _, stderr = proc.communicate(timeout=15)
+            pytest.fail(f'Host timed out; stderr: {stderr!r}')
         assert isinstance(reply, dict), reply
         assert reply['ok'] is True, reply
         assert reply['id'] == 'windows-test'

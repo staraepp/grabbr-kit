@@ -74,6 +74,9 @@ def test_windows_real_host_hello(tmp_path, monkeypatch):
     shutil.copytree(Path(__file__).resolve().parents[1], host,
                     ignore=shutil.ignore_patterns('tests', '__pycache__'))
     venv.create(root / 'venv', system_site_packages=True)
+    entry = host / 'grabbr_host.py'
+    entry.write_text(entry.read_text('utf-8').replace('import os\n',
+        'import faulthandler\nfaulthandler.dump_traceback_later(20)\nimport os\n', 1), encoding='utf-8')
     monkeypatch.setenv('GRABBR_HOME', str(root))
     proc = subprocess.Popen([str(host / 'grabbr-host.cmd')], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)

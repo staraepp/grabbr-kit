@@ -55,7 +55,9 @@ def read_frame(stream: BinaryIO) -> dict[str, Any] | None:
 def _read_exact(stream: BinaryIO, n: int) -> bytes | None:
     buf = b""
     while len(buf) < n:
-        chunk = stream.read(n - len(buf))
+        # A single raw pipe read avoids waiting for a full buffer on Windows.
+        read = getattr(stream, "read1", stream.read)
+        chunk = read(n - len(buf))
         if not chunk:
             return None
         buf += chunk
